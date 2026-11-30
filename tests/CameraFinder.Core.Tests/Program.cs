@@ -82,9 +82,9 @@ static partial class Tests
 
     public static void TestTempAddressCandidates()
     {
-        var c = TempAddressManager.Candidates(Subnet.Parse("10.0.5.0/24")).Take(3).Select(a => a.ToString()).ToList();
+        var c = IsolatedNetwork.Candidates(Subnet.Parse("10.0.5.0/24")).Take(3).Select(a => a.ToString()).ToList();
         Assert.Equal("10.0.5.251,10.0.5.250,10.0.5.249", string.Join(",", c));
-        Assert.True(TempAddressManager.Candidates(Subnet.Parse("169.254.0.0/16")).All(Ipv4.IsLinkLocal), "link-local candidates");
+        Assert.True(IsolatedNetwork.Candidates(Subnet.Parse("169.254.0.0/16")).All(Ipv4.IsLinkLocal), "link-local candidates");
     }
 
     // ---------- OUI ----------
@@ -555,20 +555,9 @@ static partial class Tests
         foreach (var s in new[] { "10.0.0.0/30", "10.0.0.0/29", "0.0.0.0/30", "255.255.255.0/24", "192.0.0.0/24" })
         {
             var sub = Subnet.Parse(s);
-            var c = TempAddressManager.Candidates(sub).ToList();
+            var c = IsolatedNetwork.Candidates(sub).ToList();
             Assert.True(c.All(a => sub.Contains(a) && !Ipv4.ToUInt(a).Equals(sub.Network) && Ipv4.ToUInt(a) != sub.Broadcast), $"{s}: {string.Join(",", c)}");
         }
-    }
-
-    public static void TestWebSessionOnlyWhenNeeded()
-    {
-        var device = IPAddress.Parse("192.168.1.64");
-        var wifiSameRange = new Adapter("wifi", "Wi-Fi", "wifi", 2, "00:11:22:33:44:66", false, true,
-            new List<(IPAddress, int)> { (IPAddress.Parse("192.168.1.20"), 24) }, new List<IPAddress>());
-        var wifiOther = wifiSameRange with { Addresses = new List<(IPAddress, int)> { (IPAddress.Parse("10.9.9.9"), 24) } };
-        Assert.True(WebSession.Needed(true, Array.Empty<Adapter>(), device), "temporary source: browser cannot use it as is");
-        Assert.True(!WebSession.Needed(false, new[] { wifiOther }, device), "normal address, no competing adapter: nothing to change");
-        Assert.True(WebSession.Needed(false, new[] { wifiSameRange }, device), "Wi-Fi in the same range would take the traffic");
     }
 
     public static void TestHikvisionDefaultRangeIsJoinable()
@@ -648,7 +637,7 @@ static partial class Tests
         public Task<IPAddress?> AddFreeAddressAsync(Adapter adapter, Subnet subnet, ISet<IPAddress> avoid, CancellationToken ct, IPAddress? near = null)
         {
             lock (Joined) Joined.Add(subnet);
-            var ip = TempAddressManager.Candidates(subnet, near).First(c => !avoid.Contains(c));
+            var ip = IsolatedNetwork.Candidates(subnet, near).First(c => !avoid.Contains(c));
             return Task.FromResult<IPAddress?>(ip);
         }
         public Task<IPAddress?> AddHostRouteAsync(Adapter adapter, IPAddress device, ISet<IPAddress> avoid, CancellationToken ct) => Task.FromResult<IPAddress?>(null);
@@ -776,8 +765,11 @@ static partial class Tests
             var d = engine.Devices.First(x => x.Ip.ToString() == dd.Ip);
             Assert.Equal(dd.Mac, d.Mac, dd.Ip + " MAC");
             Assert.True(d.Vendor != null, $"{dd.Ip} has a manufacturer from its MAC:\n" + Dump());
-            Assert.Equal(dd.Camera ? DeviceKind.Camera : dd.Ports.Length > 0 ? DeviceKind.WebDevice : DeviceKind.Other, d.Kind, dd.Ip + " type");
+            // The gateway is a router (a known category, so "Other" kind), not just a web device.
+            var expected = dd.Camera ? DeviceKind.Camera : dd.Ip == "192.168.1.1" ? DeviceKind.Other : dd.Ports.Length > 0 ? DeviceKind.WebDevice : DeviceKind.Other;
+            Assert.Equal(expected, d.Kind, dd.Ip + " type");
         }
+        Assert.Equal(DeviceCategory.Router, engine.Devices.First(x => x.Ip.ToString() == "192.168.1.1").Category, "the laptop's gateway is a router");
         Assert.True(engine.Devices.First(x => x.Ip.ToString() == "10.0.5.40").Sources.HasFlag(DiscoverySource.ArpSweep), "quiet camera found by sweep");
         Assert.Equal(5, site.Joined.Count, "joined 10.0.5/24, 172.16.8/24, 192.0.0/24 and 169.254/16, plus one address for the public-IP camera");
         Assert.True(site.Laptop.HostRoutes.Any(r => r.Device.ToString() == DemoSite.PublicCamera), "route to the public-IP camera");
@@ -954,7 +946,7 @@ static partial class Tests
 
     public static void TestTempCandidatesStartNearTheDevice()
     {
-        var c = TempAddressManager.Candidates(Subnet.Parse("192.168.1.0/24"), IPAddress.Parse("192.168.1.10")).Select(x => x.ToString()).ToList();
+        var c = IsolatedNetwork.Candidates(Subnet.Parse("192.168.1.0/24"), IPAddress.Parse("192.168.1.10")).Select(x => x.ToString()).ToList();
         // Top of the /26 (.0-.63), then the /27 (.0-.31), then the /28 (.0-.15) around the device; then the usual top of the /24.
         Assert.Equal("192.168.1.62,192.168.1.61,192.168.1.60,192.168.1.59,192.168.1.30,192.168.1.29,192.168.1.28,192.168.1.27,192.168.1.14,192.168.1.13,192.168.1.12,192.168.1.11,192.168.1.251",
             string.Join(",", c.Take(13)));
@@ -965,7 +957,7 @@ static partial class Tests
         }
         Assert.True(!c.Contains("192.168.1.10"), "never the device itself");
         Assert.True(c.Distinct().Count() == c.Count, "no repeats");
-        var high = TempAddressManager.Candidates(Subnet.Parse("10.0.5.0/24"), IPAddress.Parse("10.0.5.200")).First().ToString();
+        var high = IsolatedNetwork.Candidates(Subnet.Parse("10.0.5.0/24"), IPAddress.Parse("10.0.5.200")).First().ToString();
         Assert.Equal("10.0.5.254", high, "device in the top /26: .254 is the top of that block");
     }
 

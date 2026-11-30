@@ -60,12 +60,14 @@ jobs:
       - name: Unit tests
         run: dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --unit-only
 
-      - name: Real Windows network changes (virtual IP, web session, one-device route, crash clean-up)
+      - name: Real Windows network changes (isolated mode, service pipe, crash recovery)
         env:
           NETSH_TEST: "1"
         run: |
-          dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --only TestRealWindowsVirtualIpAndWebSession | Tee-Object -FilePath netsh.txt
-          if (-not (Select-String -Path netsh.txt -Pattern "PASS TestRealWindowsVirtualIpAndWebSession" -Quiet)) { exit 1 }
+          foreach ($t in 'TestRealWindowsIsolatedNetwork', 'TestRealWindowsServicePipe') {
+            dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --only $t | Tee-Object -FilePath "$t.txt"
+            if (-not (Select-String -Path "$t.txt" -Pattern "PASS $t" -Quiet)) { exit 1 }
+          }
 
       - name: Version
         id: ver

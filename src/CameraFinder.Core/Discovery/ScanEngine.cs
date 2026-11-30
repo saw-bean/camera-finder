@@ -39,6 +39,24 @@ public sealed class ScanOptions
 
     /// <summary>Hide the laptop itself (Windows answers its own SSDP searches). Only turned off in tests.</summary>
     public bool HideOwnAddresses { get; init; } = true;
+
+    /// <summary>Ranges the user expects devices in (Settings), joined and swept even if nothing was heard there.</summary>
+    public IReadOnlyList<Subnet> CandidateRanges { get; init; } = Array.Empty<Subnet>();
+
+    /// <summary>Read the adapter's neighbor (ARP) cache first: devices the laptop has talked to recently.</summary>
+    public bool ReadNeighborTable { get; init; } = true;
+
+    /// <summary>After the ARP sweep, ping the addresses that did not answer (finds devices behind a router on the cable).</summary>
+    public bool PingSweep { get; init; } = true;
+
+    /// <summary>Parallel ARP requests per range.</summary>
+    public int SweepConcurrency { get; init; } = 48;
+
+    /// <summary>Devices whose details are read at the same time.</summary>
+    public int DetailConcurrency { get; init; } = 16;
+
+    /// <summary>Ports, timeouts, names and SNMP for step 4.</summary>
+    public EnrichOptions Enrich { get; init; } = new();
 }
 
 /// <summary>
@@ -52,6 +70,8 @@ public sealed class ScanEngine
 {
     private readonly IArpResolver _arp;
     private readonly IAddressJoiner? _temp;
+    private readonly IPinger? _pinger;
+    private readonly Func<int, List<Neighbor>>? _neighbors;
     private readonly OuiDatabase _oui;
     private readonly IPassiveCapture _capture;
     private readonly Func<Device, string?, CancellationToken, Task>? _readDetails;
@@ -67,8 +87,12 @@ public sealed class ScanEngine
 
     /// <param name="readDetails">Step 4 for one device (device, UPnP description URL). Default: <see cref="DeviceEnricher"/>.</param>
     public ScanEngine(IArpResolver arp, IAddressJoiner? temp, OuiDatabase? oui = null, IPassiveCapture? capture = null,
-        Func<Device, string?, CancellationToken, Task>? readDetails = null)
+        Func<Device, string?, CancellationToken, Task>? readDetails = null, IPinger? pinger = null,
+        Func<int, List<Neighbor>>? neighbors = null)
     {
+        // The real pinger and neighbor table only go with the real network; simulated sites bring their own (or none).
+        _pinger = pinger ?? (arp is WindowsArpResolver ? new IcmpPinger() : arp as IPinger);
+        _neighbors = neighbors ?? (arp is WindowsArpResolver ? NeighborTable.Read : null);
         _readDetails = readDetails;
         _arp = arp;
         _temp = temp;
@@ -87,6 +111,10 @@ public sealed class ScanEngine
         _own = ownAddresses;
         _hideOwn = options.HideOwnAddresses;
         Say($"Scanning on {adapter}.");
+
+        // ---- 0. What the laptop already knows ------------------------------------------------------------
+        var gateways = adapter.Gateways.ToHashSet();
+        if (options.ReadNeighborTable) ReadNeighbors(adapter, ownAddresses);
 
         // ---- 1. Listen + probe -------------------------------------------------------------------------
         Report("Listening and probing", 0);
@@ -123,12 +151,18 @@ public sealed class ScanEngine
         var ownSubnets = adapter.Addresses.Select(a => (Subnet: Subnet.Of(a.Address, a.Prefix), a.Address))
             .Where(s => !Ipv4.IsLinkLocal(s.Address) || adapter.Addresses.Count == 1).ToList();
         var seenIps = _devices.Keys.Concat(_mentioned.Keys).ToList();
-        var newRanges = seenIps
+        var heardRanges = seenIps
             .Where(ip => !Ipv4.IsLinkLocal(ip) && Ipv4.IsJoinable(ip) && !adapter.Addresses.Any(a => Subnet.Of(a.Address, a.Prefix).Contains(ip)))
             .Select(ip => Subnet.Of(ip, 24))
             .Distinct()
             .OrderByDescending(s => seenIps.Count(ip => s.Contains(ip)))
             .ToList();
+        // The user's own candidate ranges first (they asked for them), then what was heard on the cable.
+        var userRanges = options.CandidateRanges
+            .Where(r => r.Prefix >= ArpSweeper.MaxPrefixToSweepWhole && !adapter.Addresses.Any(a => r.Contains(a.Address)))
+            .ToList();
+        var newRanges = userRanges.Concat(heardRanges.Where(h => !userRanges.Any(u => u.Contains(h.NetworkAddress)))).ToList();
+        if (userRanges.Count > 0) Say("Your candidate ranges: " + string.Join(", ", userRanges));
         var linkLocalDevices = _devices.Keys.Where(Ipv4.IsLinkLocal).ToList();
 
         if (newRanges.Count > 0) Say("Other ranges seen on this cable: " + string.Join(", ", newRanges));
@@ -141,14 +175,19 @@ public sealed class ScanEngine
         foreach (var (subnet, addr) in ownSubnets.Where(s => !Ipv4.IsLinkLocal(s.Address)))
             sweepPlan.Add((ArpSweeper.SweepRange(subnet, addr), addr, new()));
 
+        var notJoined = new List<(Subnet Range, string Why)>();
         if (options.SafeMode)
         {
             Say("Safe mode: not adding addresses and not sweeping. Only listening and probe replies are shown.");
+            notJoined.AddRange(newRanges.Select(r => (r, "safe mode is on, so the laptop did not join this range")));
         }
         else if (!_arp.IsSupported || _temp == null)
         {
-            Say("ARP sweep is only available on Windows.");
-            sweepPlan.Clear();
+            Say(_temp == null && _arp.IsSupported
+                ? "Isolated mode is off, so only this adapter's own ranges are swept."
+                : "ARP sweep is only available on Windows.");
+            if (!_arp.IsSupported) sweepPlan.Clear();
+            notJoined.AddRange(newRanges.Select(r => (r, "isolated mode is off, so the laptop has no address in this range")));
         }
         else
         {
@@ -157,16 +196,28 @@ public sealed class ScanEngine
             {
                 Report($"Joining {range}", 42);
                 var ip = await _temp.AddFreeAddressAsync(adapter, range, avoid, ct);
-                if (ip != null) { sweepPlan.Add((range, ip, new())); joinedRanges.Add((range, ip)); ownAddresses.Add(ip); }
+                if (ip != null)
+                {
+                    // A /32 means the range belongs to another adapter (Wi-Fi): only reach what was heard, never sweep it.
+                    bool hostOnly = !range.Contains(ip) || (_temp is INetworkManager m && m.Status.Addresses.Any(a => a.Ip == ip.ToString() && a.Mask == "255.255.255.255"));
+                    if (!hostOnly) sweepPlan.Add((range, ip, new()));
+                    joinedRanges.Add((range, ip));
+                    ownAddresses.Add(ip);
+                }
+                else notJoined.Add((range, "the laptop could not get an address in this range (see the log)"));
             }
             if (newRanges.Count > options.MaxExtraRanges)
+            {
                 Say($"Skipped {newRanges.Count - options.MaxExtraRanges} more range(s) (limit {options.MaxExtraRanges}).");
+                notJoined.AddRange(newRanges.Skip(options.MaxExtraRanges).Select(r => (r, $"more than {options.MaxExtraRanges} ranges were found; raise the limit in Settings")));
+            }
 
             if (linkLocalDevices.Count > 0)
             {
                 var ll = adapter.Addresses.FirstOrDefault(a => Ipv4.IsLinkLocal(a.Address)).Address
                     ?? await _temp.AddFreeAddressAsync(adapter, Subnet.Parse("169.254.0.0/16"), avoid, ct);
                 if (ll != null) { sweepPlan.Add((Subnet.Parse("169.254.0.0/16"), ll, linkLocalDevices)); joinedRanges.Add((Subnet.Parse("169.254.0.0/16"), ll)); ownAddresses.Add(ll); }
+            }
 
             // Devices with public-looking addresses (set by hand on a closed camera network): a route for each one
             // only, so the laptop's internet traffic to the rest of that range is not touched.
@@ -177,19 +228,29 @@ public sealed class ScanEngine
                 var src = await _temp.AddHostRouteAsync(adapter, ip, avoid, ct);
                 if (src != null) { hostSources[ip] = src; ownAddresses.Add(src); }
             }
-            }
+        }
 
+        if (!options.SafeMode && _arp.IsSupported)
+        {
             for (int i = 0; i < sweepPlan.Count; i++)
             {
                 var (range, source, only) = sweepPlan[i];
                 Say(only.Count > 0 ? $"Checking {only.Count} self-assigned device(s)..." : $"ARP sweep of {range} from {source}...");
                 int baseline = 45 + 30 * i / sweepPlan.Count;
-                var found = await ArpSweeper.SweepAsync(_arp, range, source, only, 48,
+                var found = await ArpSweeper.SweepAsync(_arp, range, source, only, Math.Clamp(options.SweepConcurrency, 1, 256),
                     (done, total) => Report($"Sweeping {range}", baseline + 30 * done / Math.Max(1, total) / sweepPlan.Count), ct);
                 foreach (var (ip, mac) in found)
                     if (!ownAddresses.Contains(ip)) Upsert(ip, mac, DiscoverySource.ArpSweep);
                 Say($"  {found.Count} device(s) answered in {range}.");
+
+                if (options.PingSweep && only.Count == 0 && range.HostCount <= 1024)
+                {
+                    var silent = range.Hosts().Where(h => !_devices.ContainsKey(h) && !ownAddresses.Contains(h)).ToList();
+                    int answered = await PingSweepAsync(silent, source, ct);
+                    if (answered > 0) Say($"  {answered} more answered a ping in {range}.");
+                }
             }
+            if (options.PingSweep && options.ReadNeighborTable) ReadNeighbors(adapter, ownAddresses); // MACs of the ping answers
 
             // Probe again from the new addresses: devices in those ranges can now reply to us directly.
             var extra = sweepPlan.Select(p => p.Source).Where(s => !adapter.Addresses.Any(a => a.Address.Equals(s))).ToList();
@@ -205,8 +266,8 @@ public sealed class ScanEngine
         if (!options.ReadDetails) list.Clear();
         else Say($"Reading details from {list.Count} device(s)...");
         int doneCount = 0;
-        using (var enricher = new DeviceEnricher())
-        using (var gate = new SemaphoreSlim(16))
+        using (var enricher = new DeviceEnricher(options.Enrich))
+        using (var gate = new SemaphoreSlim(Math.Clamp(options.DetailConcurrency, 1, 64)))
         {
             await Task.WhenAll(list.Select(async d =>
             {
@@ -217,6 +278,7 @@ public sealed class ScanEngine
                     // Connect from the temporary address in the device's range: Windows never picks it by itself.
                     var source = hostSources.GetValueOrDefault(d.Ip) ?? joinedRanges.FirstOrDefault(j => j.Range.Contains(d.Ip)).Source;
                     await (_readDetails?.Invoke(d, desc, ct) ?? enricher.EnrichAsync(d, desc, ct, source));
+                    DeviceClassifier.Classify(d);
                     DeviceChanged?.Invoke(d);
                 }
                 finally
@@ -227,9 +289,80 @@ public sealed class ScanEngine
             }));
         }
 
+        // ---- 5. Who is it, and can the laptop talk to it? ------------------------------------------------
+        var reachable = adapter.Addresses.Select(a => (Range: Subnet.Of(a.Address, a.Prefix), Source: a.Address))
+            .Concat(joinedRanges).ToList();
+        foreach (var d in _devices.Values)
+        {
+            lock (d)
+            {
+                d.IsGateway = gateways.Contains(d.Ip);
+                d.ReachedFrom = hostSources.GetValueOrDefault(d.Ip) ?? reachable.FirstOrDefault(r => r.Range.Contains(d.Ip)).Source;
+                d.UnreachableReason = d.ReachedFrom != null ? null
+                    : notJoined.FirstOrDefault(n => n.Range.Contains(d.Ip)).Why is { } reason ? reason
+                    : options.SafeMode ? "safe mode is on, so the laptop did not join its range"
+                    : "the laptop has no address in its range";
+            }
+            DeviceClassifier.Classify(d); // again, now that gateways and reachability are known
+            DeviceChanged?.Invoke(d);
+        }
+        var cut = _devices.Values.Where(d => d.UnreachableReason != null).ToList();
+        if (cut.Count > 0)
+            Say($"{cut.Count} device(s) cannot be reached with the current configuration: " +
+                string.Join("; ", cut.GroupBy(d => d.UnreachableReason).Select(g => $"{string.Join(", ", g.Take(5).Select(d => d.Ip))}{(g.Count() > 5 ? " ..." : "")} - {g.Key}")));
+        var conflicts = _devices.Values.Where(d => d.ConflictingMacs.Count > 0).ToList();
+        foreach (var d in conflicts) Say($"IP address conflict: {d.Ip} is used by {d.Mac} and {string.Join(", ", d.ConflictingMacs)}.");
+
         Report("Done", 100);
         var all = _devices.Values.ToList();
         Say($"Scan finished: {all.Count} device(s), {all.Count(d => d.Kind == DeviceKind.Camera)} camera(s).");
+    }
+
+    /// <summary>Ranges the scan wanted but could not reach, with the reason (for the UI).</summary>
+    public IReadOnlyList<Device> Unreachable => _devices.Values.Where(d => d.UnreachableReason != null).ToList();
+
+    private void ReadNeighbors(Adapter adapter, HashSet<IPAddress> own)
+    {
+        if (_neighbors == null) return;
+        var entries = _neighbors(adapter.IfIndex);
+        int n = 0;
+        foreach (var e in entries.V4())
+        {
+            if (own.Contains(e.Ip) || !Ipv4.IsUsableHost(e.Ip)) continue;
+            if (!_devices.ContainsKey(e.Ip)) n++;
+            Upsert(e.Ip, e.Mac, DiscoverySource.Neighbor);
+        }
+        // IPv6: a link-local neighbor with the same MAC is the same device.
+        foreach (var e in entries.Where(x => x.Ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6))
+            foreach (var d in _devices.Values.Where(d => d.Mac != null && d.Mac.Equals(e.Mac, StringComparison.OrdinalIgnoreCase)))
+                lock (d) d.Ipv6 ??= e.Ip.ToString();
+        if (n > 0) Say($"{n} device(s) already in the laptop's neighbor table.");
+    }
+
+    private async Task<int> PingSweepAsync(List<IPAddress> targets, IPAddress source, CancellationToken ct)
+    {
+        if (targets.Count == 0 || _pinger == null) return 0;
+        int answered = 0;
+        using var gate = new SemaphoreSlim(64);
+        await Task.WhenAll(targets.Select(async ip =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                var r = await _pinger.PingAsync(ip, source, TimeSpan.FromMilliseconds(600), ct);
+                if (r.Success)
+                {
+                    Interlocked.Increment(ref answered);
+                    var d = _devices.GetOrAdd(ip, i => new Device(i));
+                    lock (d) d.Sources |= DiscoverySource.Ping;
+                    DeviceChanged?.Invoke(d);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+            finally { gate.Release(); }
+        }));
+        return answered;
     }
 
     private async Task ProbeAllAsync(IEnumerable<IPAddress> sources, ScanOptions options, CancellationToken ct)
@@ -286,6 +419,10 @@ public sealed class ScanEngine
             d.Name ??= hit.Name;
             d.Server ??= hit.Server;
             if (hit.Camera) d.CameraProtocol = true;
+            if (hit.Types != null)
+                foreach (var t in hit.Types.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    d.AnnouncedTypes.Add(t.Contains(':') ? t[(t.LastIndexOf(':') + 1)..] : t);
+            d.LastSeen = DateTime.Now;
             if (hit.Protocol != null) d.Protocols.Add(hit.Protocol);
             if (hit.Mac != null && d.Mac == null)
             {
@@ -305,7 +442,10 @@ public sealed class ScanEngine
         lock (d)
         {
             changed = d.Mac == null || !d.Sources.HasFlag(source);
+            if (d.Mac != null && !d.Mac.Equals(mac, StringComparison.OrdinalIgnoreCase) && NeighborTable.IsRealMac(mac))
+                changed |= d.ConflictingMacs.Add(mac); // two devices answer for this IP: an address conflict
             d.Mac ??= mac;
+            d.LastSeen = DateTime.Now;
             d.Sources |= source;
             var vendor = _oui.Lookup(d.Mac);
             if (vendor != null && d.Vendor == null) d.Vendor = vendor;

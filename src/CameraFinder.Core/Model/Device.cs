@@ -13,7 +13,32 @@ public enum DiscoverySource
     Ssdp = 8,      // answered a UPnP / SSDP search
     Vendor = 16,   // answered a manufacturer discovery protocol (Hikvision SADP, Dahua, Hanwha, Axis, ...)
     WsDiscovery = 32, // answered WS-Discovery but is not ONVIF (Windows PCs, WSD printers)
+    Neighbor = 64,    // already in Windows' neighbor (ARP) table for the adapter
+    Ping = 128,       // answered an ICMP echo during the ping sweep
 }
+
+/// <summary>What kind of device it is, as far as the evidence goes (see <see cref="Device.Confidence"/>).</summary>
+public enum DeviceCategory
+{
+    Unknown,
+    Camera,
+    Recorder,       // NVR / DVR
+    AccessControl,  // door controllers, intercoms
+    Plc,
+    IoModule,       // Ethernet I/O, gateways speaking Modbus/TCP
+    Industrial,     // HMIs, drives, other controllers
+    Sensor,
+    Switch,
+    Router,
+    AccessPoint,
+    Printer,
+    Server,
+    Computer,
+    EmbeddedLinux,
+    WebDevice,      // has a web page, nothing more known
+}
+
+public enum Confidence { Low, Medium, High }
 
 public enum DeviceKind
 {
@@ -44,6 +69,68 @@ public sealed class Device
 
     /// <summary>Set when a camera/recorder-only protocol (ONVIF or a camera maker's own) found the device.</summary>
     public bool CameraProtocol { get; set; }
+
+    /// <summary>WS-Discovery / UPnP device types it announced (e.g. "NetworkVideoStorage", "InternetGatewayDevice", "Printer").</summary>
+    public SortedSet<string> AnnouncedTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Host name from NetBIOS, reverse DNS or mDNS.</summary>
+    public string? Hostname { get; set; }
+    /// <summary>An IPv6 address with the same MAC (link-local, from Windows' neighbor table).</summary>
+    public string? Ipv6 { get; set; }
+    /// <summary>Operating system, only when the device states it (SSH banner, Server header): "Linux (Debian)". Never guessed.</summary>
+    public string? OsHint { get; set; }
+    /// <summary>First line a service sent on connect (SSH, FTP, Telnet), per port. Read only: nothing is sent.</summary>
+    public SortedDictionary<int, string> Banners { get; } = new();
+    /// <summary>The device answered an RTSP OPTIONS request (a real video service, not just an open port 554).</summary>
+    public bool RtspConfirmed { get; set; }
+    public string? RtspServer { get; set; }
+    /// <summary>SNMP system description and object id (only when the user turned SNMP on and gave the community).</summary>
+    public string? SnmpDescription { get; set; }
+    public string? SnmpObjectId { get; set; }
+    /// <summary>This address is a gateway of the scan adapter.</summary>
+    public bool IsGateway { get; set; }
+    /// <summary>Other MACs heard answering for this same IP: an IP address conflict.</summary>
+    public SortedSet<string> ConflictingMacs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public DeviceCategory Category { get; set; }
+    public Confidence Confidence { get; set; }
+    /// <summary>Why it was classified like that, in plain words.</summary>
+    public List<string> Evidence { get; } = new();
+
+    public DateTime FirstSeen { get; set; } = DateTime.Now;
+    public DateTime LastSeen { get; set; } = DateTime.Now;
+
+    /// <summary>The laptop address it was reached from during the scan, or null if it could not be reached (see <see cref="UnreachableReason"/>).</summary>
+    public IPAddress? ReachedFrom { get; set; }
+    /// <summary>Why the laptop cannot talk to it with the current configuration (safe mode, range limit, ...).</summary>
+    public string? UnreachableReason { get; set; }
+
+    /// <summary>"Camera", "Possibly a PLC", "Unknown".</summary>
+    public string CategoryText
+    {
+        get
+        {
+            lock (this)
+            {
+                if (Category == DeviceCategory.Unknown) return Mac != null || WebUrl != null ? "Unknown" : "";
+                string name = CategoryName(Category);
+                return Confidence == Confidence.Low ? "Possibly " + name.ToLowerInvariant() : name;
+            }
+        }
+    }
+
+    public static string CategoryName(DeviceCategory c) => c switch
+    {
+        DeviceCategory.Recorder => "NVR / DVR",
+        DeviceCategory.AccessControl => "Access control",
+        DeviceCategory.Plc => "PLC",
+        DeviceCategory.IoModule => "I/O module",
+        DeviceCategory.Industrial => "Industrial controller",
+        DeviceCategory.AccessPoint => "Access point",
+        DeviceCategory.EmbeddedLinux => "Embedded Linux",
+        DeviceCategory.WebDevice => "Web device",
+        _ => c.ToString(),
+    };
 
     // The scan engine updates a device from several threads while holding lock(device); the readers below take the
     // same lock so the UI can show a device mid-scan without "collection was modified" errors.
@@ -76,6 +163,12 @@ public sealed class Device
         {
             lock (this)
             {
+                // A hint (Low confidence) never changes the type; Medium and High evidence does.
+                if (Confidence >= Confidence.Medium)
+                {
+                    if (Category is DeviceCategory.Camera or DeviceCategory.Recorder) return DeviceKind.Camera;
+                    if (Category is not DeviceCategory.Unknown and not DeviceCategory.WebDevice) return DeviceKind.Other;
+                }
                 if (Sources.HasFlag(DiscoverySource.Onvif) || CameraProtocol || OpenPorts.Contains(554)) return DeviceKind.Camera;
                 if (WebUrl != null) return DeviceKind.WebDevice;
                 return Mac != null ? DeviceKind.Other : DeviceKind.Unknown;
@@ -85,7 +178,7 @@ public sealed class Device
 
     /// <summary>Best human-readable description: model from ONVIF/SSDP, else web page title, else server header.</summary>
     public string Description =>
-        FirstNonEmpty(Model, Name, WebTitle, Server) ?? "";
+        FirstNonEmpty(Model, Name, WebTitle, Hostname, SnmpDescription is { Length: > 0 } sd ? sd.Split('\n')[0] : null, Server) ?? "";
 
     private static string? FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
