@@ -15,7 +15,7 @@ internal sealed class BrowserPage : Page
 {
     private readonly IShell _shell;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Padding = new Point(12, 4) };
-    private readonly TextBox _address = new() { Dock = DockStyle.Fill, Margin = new Padding(3, 5, 3, 3) };
+    private readonly TextBox _address = new() { Dock = DockStyle.Fill, Margin = new Padding(6, 6, 6, 3), MinimumSize = new Size(200, 0), PlaceholderText = "Device address, e.g. 192.168.1.64" };
     private readonly FluentButton _back = IconButton("", "Back"), _forward = IconButton("", "Forward"), _reload = IconButton("", "Refresh"),
         _home = IconButton("", "Home (the device's start page)"), _newTab = IconButton("", "New tab"), _close = IconButton("", "Close tab"),
         _zoomOut = IconButton("", "Zoom out"), _zoomIn = IconButton("", "Zoom in"), _full = IconButton("", "Full screen (Esc to leave)"),
@@ -47,7 +47,7 @@ internal sealed class BrowserPage : Page
 
     private static FluentButton IconButton(string glyph, string tip)
     {
-        var b = new FluentButton { MinimumSize = new Size(36, 32), Text = Theme.Icons != null ? glyph : tip[..1] };
+        var b = new FluentButton { AutoSize = false, Size = new Size(36, 32), MinimumSize = new Size(36, 32), Padding = Padding.Empty, Margin = new Padding(2, 3, 2, 3), Text = Theme.Icons != null ? glyph : tip[..1] };
         if (Theme.Icons != null) b.Font = Theme.Icons;
         b.AccessibleName = tip;
         new ToolTip().SetToolTip(b, tip);

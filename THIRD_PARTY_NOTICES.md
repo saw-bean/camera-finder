@@ -66,3 +66,15 @@ The installer includes `tools\iperf3.exe` (iperf3 3.22, Windows build by ar51an/
 
 Both are downloaded at build time from pinned releases and checked against a SHA-256 before they are packaged (see
 `tools/fetch-tools.ps1`).
+
+## Microsoft Edge WebView2 SDK (included in CameraFinder.exe)
+
+The built-in browser uses the Microsoft.Web.WebView2 SDK (NuGet package, including `WebView2Loader.dll`), © Microsoft
+Corporation, distributed under the Microsoft WebView2 SDK licence, which allows redistribution with applications:
+https://www.nuget.org/packages/Microsoft.Web.WebView2/ (License). The browser engine itself is the Microsoft Edge
+WebView2 Runtime, which is part of Windows and is not included.
+
+## SQLite (not included)
+
+The device inventory uses the SQLite library that ships with Windows 10 and 11 (`winsqlite3.dll`). SQLite is in the
+public domain: https://www.sqlite.org/copyright.html

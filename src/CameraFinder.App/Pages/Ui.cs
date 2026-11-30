@@ -122,9 +122,19 @@ internal sealed class NavBar : Control
     private int _hover = -1;
     private const int ItemHeight = 40, Top0 = 64;
 
+    private readonly ToolTip _tip = new();
+    private bool _compact;
+
     public Page? Current { get; private set; }
     public event Action<Page>? Selected;
     public string Footer { get; set; } = "";
+
+    /// <summary>Icons only (narrow windows): more room for the pages.</summary>
+    public bool Compact
+    {
+        get => _compact;
+        set { if (_compact == value) return; _compact = value; Width = value ? 56 : 196; Invalidate(); }
+    }
 
     public NavBar()
     {
@@ -146,7 +156,17 @@ internal sealed class NavBar : Control
 
     private int IndexAt(Point pt) => pt.Y < Top0 ? -1 : (pt.Y - Top0) / ItemHeight is int i && i < _pages.Count ? i : -1;
 
-    protected override void OnMouseMove(MouseEventArgs e) { int i = IndexAt(e.Location); if (i != _hover) { _hover = i; Invalidate(); } base.OnMouseMove(e); }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int i = IndexAt(e.Location);
+        if (i != _hover)
+        {
+            _hover = i;
+            Invalidate();
+            _tip.SetToolTip(this, Compact && i >= 0 ? _pages[i].Title : "");
+        }
+        base.OnMouseMove(e);
+    }
     protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseClick(MouseEventArgs e) { int i = IndexAt(e.Location); if (i >= 0) Select(_pages[i]); base.OnMouseClick(e); }
 
@@ -163,7 +183,7 @@ internal sealed class NavBar : Control
         var g = e.Graphics;
         g.Clear(Theme.Nav);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        TextRenderer.DrawText(g, "Camera Finder", Theme.Subtitle, new Rectangle(18, 18, Width - 24, 28), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        if (!Compact) TextRenderer.DrawText(g, "Camera Finder", Theme.Subtitle, new Rectangle(18, 18, Width - 24, 28), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         for (int i = 0; i < _pages.Count; i++)
         {
             var p = _pages[i];
@@ -180,7 +200,13 @@ internal sealed class NavBar : Control
                 using var bar = new SolidBrush(Theme.Accent);
                 g.FillRectangle(bar, r.Left, r.Top + 9, 3, r.Height - 18);
             }
-            int x = r.Left + 14;
+            int x = Compact ? r.Left + (r.Width - 22) / 2 : r.Left + 14;
+            if (Compact)
+            {
+                TextRenderer.DrawText(g, Theme.Icons != null ? p.Glyph : p.Title[..1], Theme.Icons ?? Theme.BodyStrong, new Rectangle(x, r.Top, 22, r.Height),
+                    sel ? Theme.Accent : Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+                continue;
+            }
             if (Theme.Icons != null)
             {
                 TextRenderer.DrawText(g, p.Glyph, Theme.Icons, new Rectangle(x, r.Top, 22, r.Height), sel ? Theme.Accent : Theme.TextSecondary,
@@ -190,7 +216,7 @@ internal sealed class NavBar : Control
             TextRenderer.DrawText(g, p.Title, sel ? Theme.BodyStrong : Theme.Body, new Rectangle(x, r.Top, r.Right - x, r.Height), Theme.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
-        if (Footer.Length > 0)
+        if (Footer.Length > 0 && !Compact)
             TextRenderer.DrawText(g, Footer, Theme.Body, new Rectangle(14, Height - 64, Width - 22, 56), Theme.TextSecondary,
                 TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Bottom);
     }

@@ -26,6 +26,7 @@ internal sealed class DeviceDetailsWindow : Form
         Controls.Add(card);
         Controls.Add(bar);
         Theme.Apply(this);
+        Shown += (_, _) => { box.SelectionStart = 0; box.SelectionLength = 0; copy.Focus(); };
     }
 
     public static string Describe(Device d, DeviceProfile? p)

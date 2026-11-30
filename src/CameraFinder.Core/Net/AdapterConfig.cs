@@ -20,6 +20,8 @@ public sealed record AdapterConfig
     public string Mac { get; init; } = "";
     public bool IsWired { get; init; }
     public bool IsWireless { get; init; }
+    /// <summary>Hyper-V, VPN, VM or similar: listed for reference, never changed.</summary>
+    public bool IsVirtual { get; init; }
     public bool Up { get; init; }
     /// <summary>Link speed in bit/s (0 when unknown or no link).</summary>
     public long Speed { get; init; }
@@ -43,16 +45,15 @@ public sealed record AdapterConfig
         catch (NetworkInformationException) { return null; }
     }
 
-    /// <summary>All physical-looking Ethernet and Wi-Fi adapters, connected or not (Network Manager list).</summary>
+    /// <summary>All Ethernet and Wi-Fi adapters, connected or not (Network Manager list). Physical ones first.</summary>
     public static List<AdapterConfig> ReadAll()
     {
         try
         {
             return NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n => IsEthernet(n.NetworkInterfaceType) || n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
-                .Where(n => !Adapter.LooksVirtual(n.Description))
                 .Select(From)
-                .OrderByDescending(a => a.Up).ThenByDescending(a => a.IsWired).ThenBy(a => a.Name)
+                .OrderBy(a => a.IsVirtual).ThenByDescending(a => a.Up).ThenByDescending(a => a.IsWired).ThenBy(a => a.Name)
                 .ToList();
         }
         catch (NetworkInformationException) { return new(); }
@@ -84,6 +85,7 @@ public sealed record AdapterConfig
             Mac = OuiDatabase.FormatMac(nic.GetPhysicalAddress().GetAddressBytes()),
             IsWired = IsEthernet(nic.NetworkInterfaceType),
             IsWireless = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211,
+            IsVirtual = Adapter.LooksVirtual(nic.Description),
             Up = nic.OperationalStatus == OperationalStatus.Up,
             Speed = speed,
             Dhcp = dhcp,

@@ -294,8 +294,10 @@ internal sealed class MainForm : Form, IShell
         BuildMenu();
         Theme.Apply(this);
         _panel.ApplyTheme();
+        Resize += (_, _) => _nav.Compact = ClientSize.Width < 1280;
         Load += (_, _) =>
         {
+            _nav.Compact = ClientSize.Width < 1280;
             _nav.Select(_discovery);
             split.SplitterDistance = (int)(split.Height * 0.78);
             listAndDevice.SplitterDistance = Math.Max(300, listAndDevice.Width - 470);

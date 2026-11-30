@@ -64,7 +64,7 @@ public static class DeviceClassifier
                     Add(DeviceCategory.Recorder, 6, "Answers ONVIF as a video recorder");
                 else Add(DeviceCategory.Camera, 6, "Answers ONVIF as a video device");
             }
-            else if (d.CameraProtocol) Add(recorderWords ? DeviceCategory.Recorder : DeviceCategory.Camera, 5, "Answers a camera maker's discovery protocol (" + string.Join(", ", d.Protocols) + ")");
+            else if (d.CameraProtocol) Add(recorderWords ? DeviceCategory.Recorder : DeviceCategory.Camera, 5, "Answers a camera maker's discovery protocol" + (d.Protocols.Count > 0 ? " (" + string.Join(", ", d.Protocols) + ")" : ""));
             if (d.RtspConfirmed) Add(recorderWords ? DeviceCategory.Recorder : DeviceCategory.Camera, 3, "Runs an RTSP video service" + (d.RtspServer != null ? $" ({d.RtspServer})" : ""));
             else if (ports.Contains(554)) Add(DeviceCategory.Camera, 1, "Port 554 (RTSP) is open");
             if (recorderWords) Add(DeviceCategory.Recorder, 2, "Its name says recorder (NVR/DVR)");

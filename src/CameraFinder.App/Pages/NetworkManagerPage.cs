@@ -104,10 +104,10 @@ internal sealed class NetworkManagerPage : Page
         _adapters.Items.Clear();
         foreach (var c in AdapterConfig.ReadAll())
         {
-            var item = Ui.Item(c, c.Name, c.IsWired ? "Ethernet" : "Wi-Fi", c.Up ? $"Up {c.SpeedText}" : "No link", c.Mac,
+            var item = Ui.Item(c, c.Name, c.IsVirtual ? "Virtual" : c.IsWired ? "Ethernet" : "Wi-Fi", c.Up ? $"Up {c.SpeedText}" : "No link", c.Mac,
                 c.Addresses.Count == 0 ? "-" : string.Join(", ", c.Addresses.Select(a => $"{a.Ip}/{a.Prefix}")),
                 c.Dhcp ? "Yes" : "No", c.Gateways.Count == 0 ? "-" : string.Join(", ", c.Gateways), c.Dns.Count == 0 ? "-" : string.Join(", ", c.Dns));
-            item.ForeColor = !c.Up ? Theme.TextSecondary : c.IsWireless ? Theme.TextSecondary : Theme.Text;
+            item.ForeColor = !c.Up || c.IsWireless || c.IsVirtual ? Theme.TextSecondary : Theme.Text;
             _adapters.Items.Add(item);
             if (c.Id == sel) item.Selected = true;
         }
