@@ -136,6 +136,28 @@ jobs:
           Get-ChildItem shots | Format-Table Name, Length
           if (Test-Path shots\*error*.txt) { Get-Content shots\*error*.txt; throw "UI errors during the smoke test" }
 
+      - name: TEMP review - print screenshots into the log
+        if: always() && github.head_ref == 'feature/universal-device-finder'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+          $p = New-Object System.Drawing.Imaging.EncoderParameters(1)
+          $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]60)
+          Get-ChildItem shots\*.png | Where-Object { $_.Name -match '^(dark-(1[0-9]|3b|9|5)|light-(1[0-9]|3b))' } | ForEach-Object {
+            $img = [System.Drawing.Image]::FromFile($_.FullName)
+            $w = [int]($img.Width * 0.6); $h = [int]($img.Height * 0.6)
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($img, 0, 0, $w, $h)
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, $enc, $p)
+            Write-Output "SHOT-BEGIN $($_.Name)"
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Output ("SHOT-DATA " + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))) }
+            Write-Output "SHOT-END"
+            $g.Dispose(); $bmp.Dispose(); $img.Dispose()
+          }
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
