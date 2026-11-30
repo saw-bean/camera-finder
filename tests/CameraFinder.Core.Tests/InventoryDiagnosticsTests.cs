@@ -145,7 +145,7 @@ static partial class Tests
         int port = ((IPEndPoint)l.LocalEndpoint).Port;
         var open = await NetworkDiagnostics.TcpCheckAsync(IPAddress.Loopback, port, null, TimeSpan.FromSeconds(2), CancellationToken.None);
         l.Stop();
-        var closed = await NetworkDiagnostics.TcpCheckAsync(IPAddress.Loopback, port, null, TimeSpan.FromSeconds(2), CancellationToken.None);
+        var closed = await NetworkDiagnostics.TcpCheckAsync(IPAddress.Loopback, port, null, TimeSpan.FromSeconds(8), CancellationToken.None); // Windows retries a refused connect for ~2 s
         Assert.True(open.Open && !closed.Open && closed.Error!.Contains("refused"), $"open {open.Open}, closed: {closed.Error}");
     }
 }
