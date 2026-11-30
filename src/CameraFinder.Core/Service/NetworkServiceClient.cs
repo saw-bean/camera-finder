@@ -28,6 +28,8 @@ public sealed class NetworkServiceClient : INetworkManager, IAsyncDisposable
         try
         {
             await pipe.ConnectAsync((int)timeout.TotalMilliseconds, ct);
+            // Another program could create a pipe with this name first: only talk to the Camera Finder exe itself.
+            if (OperatingSystem.IsWindows() && !ServerIsCameraFinder(pipe)) { await pipe.DisposeAsync(); return null; }
             var client = new NetworkServiceClient(pipe);
             var hello = await client.CallAsync(new PipeRequest { Method = "hello" }, ct);
             client.ServiceVersion = hello.ServiceVersion;
@@ -41,6 +43,17 @@ public sealed class NetworkServiceClient : INetworkManager, IAsyncDisposable
     }
 
     public bool Connected => _pipe.IsConnected;
+
+    private static bool ServerIsCameraFinder(NamedPipeClientStream pipe)
+    {
+        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid)) return false;
+        string? path = NetworkService.ProcessPath(pid);
+        string? self = Environment.ProcessPath;
+        return path != null && self != null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint processId);
 
     private async Task<PipeResponse> CallAsync(PipeRequest req, CancellationToken ct)
     {

@@ -136,6 +136,18 @@ static partial class Tests
         Assert.True(n2.Status.Addresses.Count == 0, "failed change not left in the journal");
     }
 
+    public static async Task TestIsolationCapsHowMuchItAdds()
+    {
+        var (net, fake, _) = NewIsolation();
+        await net.StartAsync(EthId, CancellationToken.None);
+        int routes = 0;
+        for (int i = 1; i <= IsolatedNetwork.MaxHostRoutes + 5; i++)
+            if (await net.AddHostRouteAsync(EthAdapter(fake), IPAddress.Parse($"11.0.{i / 200}.{i % 200 + 1}"), new HashSet<IPAddress>(), CancellationToken.None) != null) routes++;
+        Assert.Equal(IsolatedNetwork.MaxHostRoutes, routes, "device routes capped");
+        await net.StopAsync(CancellationToken.None);
+        Assert.True(fake.Eth.Addresses.Count == 1, "all removed again");
+    }
+
     public static void TestAdapterDifferencesIgnoreOurAddresses()
     {
         var before = new AdapterConfig { Id = "x", Name = "Ethernet", Dhcp = false, Addresses = new() { new("10.0.0.5", 24, "Manual") }, Gateways = new() { "10.0.0.1" } };

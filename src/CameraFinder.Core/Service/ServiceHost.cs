@@ -32,6 +32,7 @@ public static class ServiceHost
     /// <summary>Entry point for <c>--service-console</c>: same service, stopped with Ctrl+C.</summary>
     public static int RunInConsole()
     {
+        SecureFolders(Console.WriteLine);
         var log = new JsonLog(LogDir, "service", echo: true);
         var service = Create(log);
         service.Start();
@@ -43,9 +44,21 @@ public static class ServiceHost
         return 0;
     }
 
+    public static string BaseDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CameraFinder");
+
+    /// <summary>Locks down %ProgramData%\CameraFinder (and its network and logs folders) before anything is read or written there.</summary>
+    private static void SecureFolders(Action<string> log)
+    {
+        foreach (var dir in new[] { BaseDir, IsolatedNetwork.DefaultStateDir, LogDir })
+        {
+            try { SecureDirectory.Ensure(dir, log); }
+            catch (Exception ex) { log($"Could not secure {dir}: {ex.Message}"); throw; }
+        }
+    }
+
     private static NetworkService Create(JsonLog log)
     {
-        var network = new IsolatedNetwork(NetshControl.Instance, log.Info, IsolatedNetwork.DefaultStateDir);
+        var network = new IsolatedNetwork(NetshControl.Instance, log.Info, IsolatedNetwork.DefaultStateDir) { RequireTrustedJournal = true };
         LegacyCleanup.Run(log.Info);
         return new NetworkService(network, log.Info);
     }
@@ -62,7 +75,11 @@ public static class ServiceHost
         _statusHandle = RegisterServiceCtrlHandlerExW(ServiceName, _handler!, IntPtr.Zero);
         if (_statusHandle == IntPtr.Zero) return;
         Report(StartPending, 0, 10000);
+        var early = new List<string>();
+        try { SecureFolders(early.Add); }
+        catch (Exception) { Report(Stopped, 1, 0); return; } // never run on folders a user could control
         var log = new JsonLog(LogDir, "service");
+        foreach (var line in early) log.Warn(line);
         NetworkService service;
         try
         {
@@ -154,6 +171,12 @@ internal static class LegacyCleanup
     {
         string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CameraFinder", "temporary-addresses.json");
         if (!File.Exists(file)) return;
+        if (!SecureDirectory.Trusted(file))
+        {
+            log("Ignored an old state file not written by Camera Finder (not owned by Administrators).");
+            try { File.Delete(file); } catch { }
+            return;
+        }
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));

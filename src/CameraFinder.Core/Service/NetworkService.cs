@@ -186,7 +186,7 @@ public sealed class NetworkService : IAsyncDisposable
         return path != null && self != null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? ProcessPath(uint pid)
+    internal static string? ProcessPath(uint pid)
     {
         const uint QueryLimitedInformation = 0x1000;
         IntPtr h = OpenProcess(QueryLimitedInformation, false, pid);

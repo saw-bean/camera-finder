@@ -123,6 +123,12 @@ public sealed class IsolatedNetwork : INetworkManager
         _state = Load();
     }
 
+    /// <summary>The service only trusts a journal owned by Administrators/SYSTEM (see <see cref="Service.SecureDirectory"/>).</summary>
+    public bool RequireTrustedJournal { get; init; }
+
+    /// <summary>At most this many addresses and device routes at once (a scan needs a handful).</summary>
+    public const int MaxAddresses = 64, MaxHostRoutes = 64;
+
     /// <summary>Accept Hyper-V/VM adapters as "Ethernet" (CI machines and test VMs only have those).</summary>
     public bool AllowVirtualAdapters { get; init; }
 
@@ -291,6 +297,7 @@ public sealed class IsolatedNetwork : INetworkManager
     {
         var existing = _state.HostRoutes.FirstOrDefault(r => r.AdapterName == config.Name && r.Target == device.ToString());
         if (existing != null) return IPAddress.Parse(existing.Source);
+        if (_state.HostRoutes.Count >= MaxHostRoutes) { _log($"Not adding a route to {device}: {MaxHostRoutes} device routes are already in place."); return null; }
         if (_net.IsUsedByLaptop(device))
         {
             _log($"Not adding a route to {device}: this laptop uses that address itself (DNS server or gateway), and the route would cut it off.");
@@ -402,6 +409,7 @@ public sealed class IsolatedNetwork : INetworkManager
             }
         }
 
+        if (_state.Addresses.Count >= MaxAddresses) { _log($"Not adding an address in {subnet}: {MaxAddresses} are already in place."); return null; }
         var own = config.Addresses.Select(a => a.Ip).ToHashSet();
         var candidates = exactly != null ? new[] { exactly } : Candidates(subnet, near).Where(c => !avoid.Contains(c) && !own.Contains(c.ToString())).Take(6);
         foreach (var candidate in candidates)
@@ -495,6 +503,12 @@ public sealed class IsolatedNetwork : INetworkManager
     {
         try
         {
+            if (File.Exists(_journal) && RequireTrustedJournal && !Service.SecureDirectory.Trusted(_journal))
+            {
+                _log("Ignored a network journal not written by Camera Finder (not owned by Administrators).");
+                File.Delete(_journal);
+                return new State();
+            }
             if (File.Exists(_journal)) return JsonSerializer.Deserialize<State>(File.ReadAllText(_journal), JsonOptions) ?? new State();
         }
         catch (Exception ex) { _log("The network journal could not be read: " + ex.Message); }
