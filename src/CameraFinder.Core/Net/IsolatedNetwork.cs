@@ -129,6 +129,14 @@ public sealed class IsolatedNetwork : INetworkManager
     public static string DefaultStateDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CameraFinder", "network");
 
+    /// <summary>The adapter as the network layer sees it now (the service never trusts names or addresses from the app).</summary>
+    public Adapter? ReadAdapter(string id)
+    {
+        if (_net.ReadConfig(id) is not { } c) return null;
+        return new Adapter(c.Id, c.Name, c.Description, 0, c.Mac, c.IsWired, c.Dhcp,
+            c.Addresses.Select(a => (IPAddress.Parse(a.Ip), a.Prefix)).ToList(), c.Gateways.Select(IPAddress.Parse).ToList());
+    }
+
     public NetworkStatus Status
     {
         get

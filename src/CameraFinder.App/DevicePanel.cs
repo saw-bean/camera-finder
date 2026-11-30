@@ -30,6 +30,10 @@ internal sealed class DeviceTools
     /// <summary>SNMP read communities to try, the saved one first.</summary>
     public required Func<IReadOnlyList<string>> Communities { get; init; }
     public Action<string>? SaveCommunity { get; init; }
+    /// <summary>Settings: also try the last login that worked on another camera of this site.</summary>
+    public Func<bool> ReuseSiteLogin { get; init; } = () => false;
+    /// <summary>Settings: SNMP turned on (the switch-port lookup asks switches over SNMP only then).</summary>
+    public Func<bool> SnmpEnabled { get; init; } = () => true;
 }
 
 /// <summary>
@@ -449,6 +453,11 @@ internal sealed class DevicePanel : Panel
         try
         {
             if (d.Mac == null) { _port.Text = "The device's MAC address is not known, so its switch port cannot be found."; return; }
+            if (!tools.SnmpEnabled())
+            {
+                _port.Text = "Switch port lookup uses SNMP, which is off. Turn it on (with the site's read community) in Settings.";
+                return;
+            }
             if (!tools.Switches.Discovered) _port.Text = "Asking the site's devices which are managed switches (SNMP)…";
             await tools.Switches.DiscoverAsync(tools.SwitchCandidates(), tools.Communities(), tools.SourceFor, CancellationToken.None);
             if (ct.IsCancellationRequested) return;
@@ -692,8 +701,9 @@ internal sealed class DevicePanel : Panel
     private static string ServiceKey(Device d, LoginService service) => CredentialStore.KeyFor(d.Mac, d.Ip.ToString()) + "#" + service;
 
     /// <summary>
-    /// Login to try on one service: the one that worked there before, else the one that worked on this camera, else
-    /// the last one that worked anywhere (a site usually shares one) - skipping any this service refused.
+    /// Login to try on one service: the one that worked there before, else the one saved for this camera - skipping
+    /// any this service refused. The last login that worked on another camera is only tried when the user turned
+    /// "reuse the site login" on in Settings: never trying other devices' passwords unasked is the rule.
     /// </summary>
     private static Credentials? PickLogin(Device d, DeviceTools tools, LoginService service)
     {
@@ -701,7 +711,8 @@ internal sealed class DevicePanel : Panel
         var store = tools.Store;
         return Logins.Pick(DeviceId(d), service, new[]
         {
-            store?.Get(ServiceKey(d, service)), store?.Get(CredentialStore.KeyFor(d.Mac, d.Ip.ToString())), store?.Get(CredentialStore.LastUsedKey),
+            store?.Get(ServiceKey(d, service)), store?.Get(CredentialStore.KeyFor(d.Mac, d.Ip.ToString())),
+            tools.ReuseSiteLogin() ? store?.Get(CredentialStore.LastUsedKey) : null,
         });
     }
 

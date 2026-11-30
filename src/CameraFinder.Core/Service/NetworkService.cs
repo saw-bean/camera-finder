@@ -152,13 +152,13 @@ public sealed class NetworkService : IAsyncDisposable
                 break;
             case "join":
             {
-                if (AdapterFor(r.AdapterId!) is not { } a) return Fail(r.Id, "Adapter not found.");
+                if (_network.ReadAdapter(r.AdapterId!) is not { } a) return Fail(r.Id, "Adapter not found.");
                 address = await _network.AddFreeAddressAsync(a, Subnet.Parse(r.Subnet!), avoid, ct, r.Near == null ? null : IPAddress.Parse(r.Near));
                 break;
             }
             case "hostRoute":
             {
-                if (AdapterFor(r.AdapterId!) is not { } a) return Fail(r.Id, "Adapter not found.");
+                if (_network.ReadAdapter(r.AdapterId!) is not { } a) return Fail(r.Id, "Adapter not found.");
                 address = await _network.AddHostRouteAsync(a, IPAddress.Parse(r.Device!), avoid, ct);
                 break;
             }
@@ -170,14 +170,6 @@ public sealed class NetworkService : IAsyncDisposable
                 break;
         }
         return new PipeResponse { Id = r.Id, Ok = true, Status = _network.Status, Result = result, Address = address?.ToString() };
-    }
-
-    /// <summary>The adapter as Windows reports it now. The app only sends the id: names and addresses are never taken from it.</summary>
-    private static Adapter? AdapterFor(string id)
-    {
-        if (AdapterConfig.Read(id) is not { } c) return null;
-        return new Adapter(c.Id, c.Name, c.Description, 0, c.Mac, c.IsWired, c.Dhcp,
-            c.Addresses.Select(a => (IPAddress.Parse(a.Ip), a.Prefix)).ToList(), c.Gateways.Select(IPAddress.Parse).ToList());
     }
 
     private static PipeResponse Fail(int id, string error) => new() { Id = id, Ok = false, Error = error };

@@ -22,6 +22,8 @@ public sealed record AppSettings
     public List<int> ExtraPorts { get; init; } = new();
     /// <summary>Ask devices over SNMP (read only). Off by default: the community is a password and is never guessed.</summary>
     public bool SnmpEnabled { get; init; }
+    /// <summary>Also try the last login that worked on another camera (off: only logins saved for that device are used).</summary>
+    public bool ReuseSiteLogin { get; init; }
     /// <summary>Open device pages in the built-in browser (else the default browser).</summary>
     public bool UseIntegratedBrowser { get; init; } = true;
     /// <summary>The user agreed once that Camera Finder may change the Ethernet adapter in isolated mode.</summary>

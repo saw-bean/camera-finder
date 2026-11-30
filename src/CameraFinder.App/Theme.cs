@@ -27,6 +27,10 @@ internal static class Theme
     public static Color OnAccent { get; private set; }     // text on accent fill
     public static Color CameraText { get; private set; }   // camera rows in the device list
     public static Color SelectedRow { get; private set; }  // list selection (accent tint)
+    public static Color Nav { get; private set; }          // sidebar
+    public static Color Good { get; private set; }         // status colours, readable on both themes
+    public static Color Bad { get; private set; }
+    public static Color Warn { get; private set; }
 
     public static Font Body { get; private set; } = SystemFonts.MessageBoxFont!;
     public static Font BodyStrong { get; private set; } = SystemFonts.MessageBoxFont!;
@@ -37,10 +41,13 @@ internal static class Theme
 
     static Theme() => Load();
 
+    /// <summary>"system", "light" or "dark" (Settings). Call <see cref="Load"/> after changing it.</summary>
+    public static string Preference { get; set; } = "system";
+
     public static void Load()
     {
-        // CAMERAFINDER_THEME=dark|light overrides the Windows setting (testing, screenshots).
-        Dark = Environment.GetEnvironmentVariable("CAMERAFINDER_THEME")?.ToLowerInvariant() switch
+        // CAMERAFINDER_THEME=dark|light overrides everything (testing, screenshots); then the user's choice; then Windows.
+        Dark = (Environment.GetEnvironmentVariable("CAMERAFINDER_THEME") ?? Preference).ToLowerInvariant() switch
         {
             "dark" => true,
             "light" => false,
@@ -54,20 +61,21 @@ internal static class Theme
         Mono = new Font(FirstInstalled("Cascadia Mono", "Consolas") ?? "Courier New", 9F);
         Icons = FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets") is { } icons ? new Font(icons, 10F) : null;
 
-        var accent = ReadAccent() ?? Color.FromArgb(0, 95, 184);
+        // Engineering-tool look: a fixed blue accent (not the Windows accent colour) on charcoal or light grey.
+        var accent = Color.FromArgb(0, 103, 192);
         if (Dark)
         {
-            Background = Color.FromArgb(32, 32, 32);
-            Card = Color.FromArgb(43, 43, 43);
-            CardBorder = Color.FromArgb(58, 58, 58);
-            Control = Color.FromArgb(55, 55, 55);
-            ControlHover = Color.FromArgb(62, 62, 62);
-            ControlPressed = Color.FromArgb(48, 48, 48);
-            ControlBorder = Color.FromArgb(72, 72, 72);
+            Background = Color.FromArgb(28, 30, 33);   // charcoal
+            Card = Color.FromArgb(38, 41, 45);
+            CardBorder = Color.FromArgb(54, 58, 64);
+            Control = Color.FromArgb(50, 54, 60);
+            ControlHover = Color.FromArgb(58, 63, 70);
+            ControlPressed = Color.FromArgb(44, 48, 53);
+            ControlBorder = Color.FromArgb(70, 75, 82);
             Text = Color.FromArgb(255, 255, 255);
             TextSecondary = Color.FromArgb(200, 200, 200);
             TextDisabled = Color.FromArgb(120, 120, 120);
-            Accent = Lighten(accent, 0.45);   // Fluent uses a light accent on dark surfaces
+            Accent = Lighten(accent, 0.35);   // a lighter blue reads better on dark surfaces
             CameraText = Lighten(accent, 0.6);
         }
         else
@@ -89,6 +97,10 @@ internal static class Theme
         AccentPressed = Dark ? Darken(Accent, 0.2) : Lighten(Accent, 0.2);
         OnAccent = Luminance(Accent) > 0.5 ? Color.Black : Color.White;
         SelectedRow = Blend(Card, Accent, Dark ? 0.22 : 0.12);
+        Nav = Dark ? Color.FromArgb(22, 24, 27) : Color.FromArgb(232, 235, 239);
+        Good = Dark ? Color.FromArgb(108, 203, 95) : Color.FromArgb(15, 123, 15);
+        Bad = Dark ? Color.FromArgb(255, 153, 164) : Color.FromArgb(196, 43, 28);
+        Warn = Dark ? Color.FromArgb(252, 225, 0) : Color.FromArgb(157, 93, 0);
     }
 
     // ------------------------------------------------------------------ applying to controls
@@ -104,7 +116,7 @@ internal static class Theme
         else form.HandleCreated += (_, _) => StyleTitleBar(form);
     }
 
-    private static void ApplyTo(Control c)
+    public static void ApplyTo(Control c)
     {
         switch (c)
         {

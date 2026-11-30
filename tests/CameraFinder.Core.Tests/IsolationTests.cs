@@ -8,17 +8,19 @@ static partial class Tests
     // ---------- Isolated mode with a fake network (every platform) ----------
 
     /// <summary>Records what would be done to Windows; holds the adapter's live config.</summary>
+    const string EthId = "{11111111-1111-1111-1111-111111111111}", WifiId = "{22222222-2222-2222-2222-222222222222}";
+
     sealed class FakeNet : INetworkControl
     {
         public readonly List<string> Calls = new();
         public AdapterConfig Eth = new()
         {
-            Id = "eth0", Name = "Ethernet", Description = "Intel(R) Ethernet Connection", IsWired = true, Up = true, Dhcp = true,
+            Id = EthId, Name = "Ethernet", Description = "Intel(R) Ethernet Connection", IsWired = true, Up = true, Dhcp = true,
             Addresses = new() { new AddressInfo("169.254.10.20", 16, "WellKnown") },
         };
         public AdapterConfig Wifi = new()
         {
-            Id = "wifi0", Name = "Wi-Fi", Description = "Intel(R) Wi-Fi 6", IsWireless = true, Up = true, Dhcp = true,
+            Id = WifiId, Name = "Wi-Fi", Description = "Intel(R) Wi-Fi 6", IsWireless = true, Up = true, Dhcp = true,
             Addresses = new() { new AddressInfo("192.168.1.20", 24, "Dhcp") }, Gateways = new() { "192.168.1.1" },
         };
         public HashSet<string> InUse = new(); // addresses another device on the cable already has (DAD fails)
@@ -60,12 +62,12 @@ static partial class Tests
     public static async Task TestIsolationRefusesWifiAndChangesNothingBeforeStart()
     {
         var (net, fake, _) = NewIsolation();
-        var r = await net.StartAsync("wifi0", CancellationToken.None);
+        var r = await net.StartAsync(WifiId, CancellationToken.None);
         Assert.True(!r.Ok && r.Message.Contains("Wi-Fi"), "Wi-Fi refused: " + r.Message);
         Assert.True(!(await net.StartAsync("nope", CancellationToken.None)).Ok, "unknown adapter refused");
         var virt = new FakeNet();
         virt.Eth = virt.Eth with { Description = "Hyper-V Virtual Ethernet Adapter" };
-        Assert.True(!(await NewIsolation(virt).Net.StartAsync("eth0", CancellationToken.None)).Ok, "virtual adapter refused");
+        Assert.True(!(await NewIsolation(virt).Net.StartAsync(EthId, CancellationToken.None)).Ok, "virtual adapter refused");
 
         var ip = await net.AddFreeAddressAsync(EthAdapter(fake), Subnet.Parse("10.0.5.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
         Assert.True(ip == null && fake.Calls.Count == 0, "nothing changed before isolated mode is on");
@@ -74,7 +76,7 @@ static partial class Tests
     public static async Task TestIsolationJoinsThenRestoresExactly()
     {
         var (net, fake, _) = NewIsolation();
-        Assert.True((await net.StartAsync("eth0", CancellationToken.None)).Ok, "started");
+        Assert.True((await net.StartAsync(EthId, CancellationToken.None)).Ok, "started");
         Assert.True(net.Status.Backup?.Addresses.Single().Ip == "169.254.10.20", "backup taken");
 
         var avoid = new HashSet<IPAddress> { IPAddress.Parse("10.0.5.62") };
@@ -101,16 +103,16 @@ static partial class Tests
     public static async Task TestIsolationNeverTakesOverTheWifiRange()
     {
         var (net, fake, _) = NewIsolation();
-        await net.StartAsync("eth0", CancellationToken.None);
+        await net.StartAsync(EthId, CancellationToken.None);
         // A camera on the cable at 192.168.1.64 while Wi-Fi is on 192.168.1.0/24: one-device route, not the whole range.
         var ip = await net.AddFreeAddressAsync(EthAdapter(fake), Subnet.Parse("192.168.1.0/24"), new HashSet<IPAddress>(), CancellationToken.None, near: IPAddress.Parse("192.168.1.64"));
         Assert.True(ip != null, "reachable anyway");
         Assert.True(fake.Calls.Any(c => c.StartsWith("add Ethernet 192.168.1.") && c.EndsWith("/32")), "only a /32 address: " + string.Join(", ", fake.Calls));
         Assert.True(fake.Calls.Contains("route Ethernet 192.168.1.64"), "route for that one device");
-        var user = await net.AddUserAddressAsync("eth0", IPAddress.Parse("192.168.1.50"), 24, CancellationToken.None);
+        var user = await net.AddUserAddressAsync(EthId, IPAddress.Parse("192.168.1.50"), 24, CancellationToken.None);
         Assert.True(!user.Ok && user.Message.Contains("Wi-Fi"), "typed address overlapping Wi-Fi refused: " + user.Message);
-        Assert.True(!(await net.AddUserAddressAsync("eth0", IPAddress.Parse("10.9.9.0"), 24, CancellationToken.None)).Ok, "network address refused");
-        Assert.True((await net.AddUserAddressAsync("eth0", IPAddress.Parse("10.9.9.9"), 24, CancellationToken.None)).Ok, "private address accepted");
+        Assert.True(!(await net.AddUserAddressAsync(EthId, IPAddress.Parse("10.9.9.0"), 24, CancellationToken.None)).Ok, "network address refused");
+        Assert.True((await net.AddUserAddressAsync(EthId, IPAddress.Parse("10.9.9.9"), 24, CancellationToken.None)).Ok, "private address accepted");
         Assert.True(net.Status.Addresses.Any(a => a.Ip == "10.9.9.9" && a.ByUser), "marked as typed by the user");
     }
 
@@ -118,7 +120,7 @@ static partial class Tests
     {
         var fake = new FakeNet();
         var (net, _, dir) = NewIsolation(fake);
-        await net.StartAsync("eth0", CancellationToken.None);
+        await net.StartAsync(EthId, CancellationToken.None);
         await net.AddFreeAddressAsync(EthAdapter(fake), Subnet.Parse("10.0.7.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
         // "Crash": a new instance reads the journal, as the service does when it starts again.
         var (after, _, _) = NewIsolation(fake, dir);
@@ -129,7 +131,7 @@ static partial class Tests
 
         var failing = new FakeNet { FailAdd = true };
         var (n2, _, _) = NewIsolation(failing);
-        await n2.StartAsync("eth0", CancellationToken.None);
+        await n2.StartAsync(EthId, CancellationToken.None);
         Assert.True(await n2.AddFreeAddressAsync(EthAdapter(failing), Subnet.Parse("10.0.8.0/24"), new HashSet<IPAddress>(), CancellationToken.None) == null, "netsh failure reported");
         Assert.True(n2.Status.Addresses.Count == 0, "failed change not left in the journal");
     }
@@ -168,7 +170,7 @@ static partial class Tests
         service.Start();
         var client = await NetworkServiceClient.TryConnectAsync(TimeSpan.FromSeconds(5), CancellationToken.None, pipe);
         Assert.True(client != null, "connected");
-        Assert.True((await client!.StartAsync("eth0", CancellationToken.None)).Ok, "start");
+        Assert.True((await client!.StartAsync(EthId, CancellationToken.None)).Ok, "start");
         var ip = await client.AddFreeAddressAsync(EthAdapter(fake), Subnet.Parse("10.0.5.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
         Assert.True(ip != null && client.Status.IsOurs(ip), "join through the pipe, status comes back with it");
         bool refused = false;

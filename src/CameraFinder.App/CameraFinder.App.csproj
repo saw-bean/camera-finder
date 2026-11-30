@@ -13,7 +13,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Version>0.1.0</Version>
     <Product>Camera Finder</Product>
-    <Description>Finds cameras and controllers of any brand on a local network and opens their web pages.</Description>
+    <Description>Finds, identifies and opens any IP device on the Ethernet port: cameras, recorders, PLCs, I/O modules, switches, printers and more.</Description>
     <!-- Lets the project build on non-Windows machines too (CI or dev). -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
@@ -24,6 +24,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CameraFinder.Core\CameraFinder.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Built-in browser (Microsoft Edge WebView2, preinstalled on Windows 11 and current Windows 10). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
   </ItemGroup>
 
 </Project>
