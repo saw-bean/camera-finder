@@ -106,10 +106,14 @@ internal static class UpdateChecker
     /// Runs the installer with no windows or questions. It waits for this app to exit (see the installer script), upgrades
     /// in place and keeps the user's choices from the first install. relaunch = start Camera Finder again afterwards.
     /// </summary>
+    /// <summary>
+    /// Starts the downloaded installer. Camera Finder runs without administrator rights, so Windows asks for
+    /// permission (UAC) first; the installer stops the network service, replaces the files and starts it again.
+    /// </summary>
     public static void StartSilentInstall(string path, bool relaunch) =>
         Process.Start(new ProcessStartInfo(path,
             "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCANCEL" + (relaunch ? " /RELAUNCH=1" : ""))
-        { UseShellExecute = false });
+        { UseShellExecute = true, Verb = "runas" });
 
     // 0.2 and 0.2.0 must compare equal; Version treats missing parts as -1.
     private static Version Normalize(Version v) =>

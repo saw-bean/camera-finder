@@ -4,6 +4,9 @@
 ; Npcap (optional, for passive listening) cannot legally be bundled (free licence), so setup can download the
 ; official installer from npcap.com and start it; the user accepts Npcap's own licence in its wizard.
 ; To move to a newer Npcap: update NpcapVersion and NpcapSha256 (sha256 of https://npcap.com/dist/npcap-<ver>.exe).
+; Camera Finder runs without administrator rights. Its network changes (isolated mode) are made by the "Camera
+; Finder Network" service, which is the same CameraFinder.exe started with --service as LocalSystem. Setup installs,
+; updates and removes it; it is stopped before files are replaced (stopping it restores the network).
 ; The health check and speed test use ffprobe and iperf3, which ARE bundled (their licences allow it): CI runs
 ; tools/fetch-tools.ps1 to put them, hash-checked, in {#SourceDir}\tools before this script is compiled.
 
@@ -55,7 +58,8 @@ Name: "{autodesktop}\Camera Finder"; Filename: "{app}\CameraFinder.exe"; Tasks: 
 
 [Run]
 ; Automatic update "install now": Camera Finder starts the installer with /VERYSILENT /RELAUNCH=1 and closes itself.
-Filename: "{app}\CameraFinder.exe"; Flags: nowait; Check: RelaunchRequested
+; runasoriginaluser: the app must not inherit setup's administrator rights.
+Filename: "{app}\CameraFinder.exe"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 ; The speed test server must accept connections from the other laptop. Replace any old rule, then allow iperf3 itself
 ; (only that program, only while it runs) on private and domain networks.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Camera Finder speed test (iperf3)"""; Flags: runhidden; StatusMsg: "Allowing the speed test through Windows Firewall..."
@@ -63,6 +67,9 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""C
 Filename: "{app}\CameraFinder.exe"; Description: "Start Camera Finder"; Flags: nowait postinstall skipifsilent shellexec
 
 [UninstallRun]
+; Stopping the service restores the network (it undoes isolated mode), then it is removed.
+Filename: "{sys}\net.exe"; Parameters: "stop CameraFinderNetwork"; Flags: runhidden; RunOnceId: "StopService"
+Filename: "{sys}\sc.exe"; Parameters: "delete CameraFinderNetwork"; Flags: runhidden; RunOnceId: "DeleteService"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Camera Finder speed test (iperf3)"""; Flags: runhidden; RunOnceId: "RemoveIperfFirewallRule"
 
 [UninstallDelete]
@@ -92,6 +99,43 @@ begin
     Waited := Waited + 1;
   end;
   Result := True;
+end;
+
+// ---- The network service
+
+const
+  ServiceName = 'CameraFinderNetwork';
+
+function Sc(const Params: String): Integer;
+var
+  ResultCode: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    ResultCode := -1;
+  Log('sc ' + Params + ' -> ' + IntToStr(ResultCode));
+  Result := ResultCode;
+end;
+
+// Before files are replaced: stop the service (net stop waits until it has stopped and restored the network).
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop ' + ServiceName, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
+
+// After files are copied: create (or update) the service and start it. Restarts itself if it ever crashes.
+procedure InstallService();
+var
+  BinPath: String;
+begin
+  BinPath := '"\"' + ExpandConstant('{app}\CameraFinder.exe') + '\" --service"';
+  if Sc('create ' + ServiceName + ' binPath= ' + BinPath + ' start= auto obj= LocalSystem DisplayName= "Camera Finder Network"') <> 0 then
+    Sc('config ' + ServiceName + ' binPath= ' + BinPath + ' start= auto obj= LocalSystem DisplayName= "Camera Finder Network"');
+  Sc('description ' + ServiceName + ' "Makes the temporary network changes of Camera Finder''s isolated mode (Ethernet only) and undoes them. Removing it disables isolated mode."');
+  Sc('failure ' + ServiceName + ' reset= 86400 actions= restart/5000/restart/5000/restart/30000');
+  Sc('start ' + ServiceName);
 end;
 
 function NpcapInstalled(): Boolean;
@@ -142,6 +186,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  if CurStep = ssPostInstall then InstallService();
   if (CurStep <> ssPostInstall) or WizardSilent() then Exit;
 
   if NpcapDownloaded then
