@@ -3,107 +3,132 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using CameraFinder.Core.Health;
 using CameraFinder.Core.Net;
+using CameraFinder.Core.Service;
 
 static partial class Tests
 {
-    // ---------- The real Windows network changes (netsh / PowerShell), run by CI on a Windows machine ----------
+    // ---------- The real Windows network changes (netsh), run by CI on a Windows machine with admin rights ----------
+
+    static AdapterConfig CiAdapter()
+    {
+        var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.OperationalStatus == OperationalStatus.Up
+            && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+            && n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork));
+        return AdapterConfig.Read(nic.Id)!;
+    }
+
+    static Adapter ToAdapter(AdapterConfig c) => new(c.Id, c.Name, c.Description, 0, c.Mac, true, c.Dhcp,
+        c.Addresses.Select(a => (IPAddress.Parse(a.Ip), a.Prefix)).ToList(), c.Gateways.Select(IPAddress.Parse).ToList());
 
     /// <summary>
-    /// Adds a virtual IP on the machine's real adapter, checks Windows keeps it out of normal traffic, switches the
-    /// network over for a web session (Windows then sends to the device from the virtual IP), puts it back, reaches a
-    /// public-looking address through a one-device route only, and removes everything - checking each step with
-    /// PowerShell. Also checks that changes left by a crash are undone on the next start. No device is needed: the
-    /// checks ask Windows which address and route it would use. Needs admin rights; only runs with NETSH_TEST=1.
+    /// Isolated mode on the machine's real adapter: backup, join a range (the new address is a normal address, so
+    /// Windows itself sends to the device from it - what the browser needs), a one-device route for a public-looking
+    /// address, a typed-in address, then Stop: everything removed and the adapter identical to the backup. The
+    /// internet route must never change. Also a "crash" (journal left behind) undone by Recover. No device is needed:
+    /// the checks ask Windows which address and route it would use. Needs admin rights; only runs with NETSH_TEST=1.
     /// </summary>
-    public static async Task TestRealWindowsVirtualIpAndWebSession()
+    public static async Task TestRealWindowsIsolatedNetwork()
     {
         if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("NETSH_TEST") != "1")
             throw new SkipException("NETSH_TEST=1 not set (CI sets it on its Windows machine)");
 
-        var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.OperationalStatus == OperationalStatus.Up
-            && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
-            && n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork));
-        var props = nic.GetIPProperties();
-        var adapter = new Adapter(nic.Id, nic.Name, nic.Description, props.GetIPv4Properties().Index, "", true, props.GetIPv4Properties().IsDhcpEnabled,
-            props.UnicastAddresses.Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork).Select(u => (u.Address, u.PrefixLength)).ToList(),
-            props.GatewayAddresses.Select(g => g.Address).Where(a => a.AddressFamily == AddressFamily.InterNetwork).ToList());
-        var main = adapter.Addresses.First().Address;
-        Console.WriteLine($"     adapter {adapter.Name} ({adapter.Description}) {main}, DHCP {adapter.DhcpEnabled}");
+        var config = CiAdapter();
+        var adapter = ToAdapter(config);
+        string main = config.Addresses.First(a => !a.Ip.StartsWith("169.254.")).Ip;
+        Console.WriteLine($"     adapter {config.Name} ({config.Description}) {main}, DHCP {config.Dhcp}");
+        string internetBefore = await Ps("$r = Find-NetRoute -RemoteIPAddress 8.8.8.8; \"$($r[0].IPAddress) $($r[-1].InterfaceAlias) $($r[-1].NextHop)\"");
 
-        string dir = Path.Combine(Path.GetTempPath(), "cf-netsh-" + Guid.NewGuid().ToString("N")[..8]);
+        string dir = Path.Combine(Path.GetTempPath(), "cf-net-" + Guid.NewGuid().ToString("N")[..8]);
         var log = new List<string>();
-        var mgr = new TempAddressManager(l => { lock (log) log.Add(l); Console.WriteLine("     | " + l); }, dir);
+        void Log(string l) { lock (log) log.Add(l); Console.WriteLine("     | " + l); }
+        var net = new IsolatedNetwork(NetshControl.Instance, Log, dir) { AllowVirtualAdapters = true };
         var device = IPAddress.Parse("10.250.77.10");
         var publicDevice = IPAddress.Parse("11.250.0.64");
         try
         {
-            // 1. Virtual IP near the device, kept out of normal traffic (skipassource).
-            var ip = await mgr.AddFreeAddressAsync(adapter, Subnet.Parse("10.250.77.0/24"), new HashSet<IPAddress>(), CancellationToken.None, near: device);
-            Assert.Equal("10.250.77.62", ip?.ToString(), "virtual IP added near the device: " + string.Join(" / ", log));
-            Assert.Equal("True", await Ps($"(Get-NetIPAddress -IPAddress {ip}).SkipAsSource"), "skipassource");
-            Assert.Equal("24", await Ps($"(Get-NetIPAddress -IPAddress {ip}).PrefixLength"));
-            Assert.True(await Ps($"(Find-NetRoute -RemoteIPAddress {device} | Select-Object -First 1).IPAddress") != ip!.ToString(),
-                "Windows does not pick the virtual IP by itself (that is why every check binds to it)");
+            // Not started yet: nothing may be added.
+            Assert.True(await net.AddFreeAddressAsync(adapter, Subnet.Parse("10.250.77.0/24"), new HashSet<IPAddress>(), CancellationToken.None) == null, "no change before isolated mode");
 
-            // 2. A connection bound to the virtual IP really leaves from it.
-            var listener = new TcpListener(ip, 0);
-            listener.Start();
-            using (var client = BoundSocket.Tcp(ip))
-            {
-                var accept = listener.AcceptTcpClientAsync();
-                await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
-                using var server = await accept;
-                Assert.Equal(ip.ToString(), ((IPEndPoint)server.Client.RemoteEndPoint!).Address.ToString(), "bound connection comes from the virtual IP");
-            }
-            listener.Stop();
+            var start = await net.StartAsync(config.Id, CancellationToken.None);
+            Assert.True(start.Ok, "started: " + start.Message);
+            Assert.True(net.Status.Backup?.Addresses.Any(a => a.Ip == main) == true, "backup holds the original address");
 
-            // 3. Web session: the browser now sends to the device from the virtual IP, over this adapter.
-            var session = await mgr.StartWebSessionAsync(adapter, ip, device, CancellationToken.None);
-            Assert.True(session is { SourceSwitched: true, RouteAdded: true }, "web session started: " + string.Join(" / ", log));
-            Assert.Equal("False", await Ps($"(Get-NetIPAddress -IPAddress {ip}).SkipAsSource"), "virtual IP is a main address during the session");
-            Assert.Equal(ip.ToString(), await Ps($"(Find-NetRoute -RemoteIPAddress {device} | Select-Object -First 1).IPAddress"), "browser would send from the virtual IP");
-            Assert.Equal(nic.Name, await Ps($"(Find-NetRoute -RemoteIPAddress {device} | Select-Object -Last 1).InterfaceAlias"), "over the scan adapter");
-            mgr.EndWebSession();
-            Assert.Equal("True", await Ps($"(Get-NetIPAddress -IPAddress {ip}).SkipAsSource"), "back to a temporary address");
-            Assert.Equal("", await Ps($"Get-NetRoute -DestinationPrefix {device}/32 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DestinationPrefix"), "session route removed");
+            // 1. Join the device's range: a normal address, which Windows itself uses to reach the device.
+            var ip = await net.AddFreeAddressAsync(adapter, Subnet.Parse("10.250.77.0/24"), new HashSet<IPAddress>(), CancellationToken.None, near: device);
+            Assert.Equal("10.250.77.62", ip?.ToString(), "address near the device: " + string.Join(" / ", log));
+            Assert.Equal("False", await Ps($"(Get-NetIPAddress -IPAddress {ip}).SkipAsSource"), "a normal address (browser can use it)");
+            Assert.Equal(ip!.ToString(), await Ps($"(Find-NetRoute -RemoteIPAddress {device} | Select-Object -First 1).IPAddress"), "Windows sends to the device from it");
+            Assert.Equal(internetBefore, await Ps("$r = Find-NetRoute -RemoteIPAddress 8.8.8.8; \"$($r[0].IPAddress) $($r[-1].InterfaceAlias) $($r[-1].NextHop)\""),
+                "internet route and source address unchanged");
 
-            // 4. Public-looking device: a /32 address and a route for that one device; the rest of the range untouched.
-            var src = await mgr.AddHostRouteAsync(adapter, publicDevice, new HashSet<IPAddress>(), CancellationToken.None);
+            // 2. Public-looking device: a /32 address and a route for that one device; the rest of the range untouched.
+            var src = await net.AddHostRouteAsync(adapter, publicDevice, new HashSet<IPAddress>(), CancellationToken.None);
             Assert.True(src != null && Subnet.Parse("11.250.0.0/24").Contains(src), "address for the public-looking device: " + string.Join(" / ", log));
             Assert.Equal("32", await Ps($"(Get-NetIPAddress -IPAddress {src}).PrefixLength"), "covers only itself");
-            Assert.Equal($"{publicDevice}/32", await Ps($"Get-NetRoute -DestinationPrefix {publicDevice}/32 | Select-Object -First 1 -ExpandProperty DestinationPrefix"), "route to that device");
+            Assert.Equal(src!.ToString(), await Ps($"(Find-NetRoute -RemoteIPAddress {publicDevice} | Select-Object -First 1).IPAddress"), "Windows sends to that device from it");
             string neighbour = await Ps("(Find-NetRoute -RemoteIPAddress 11.250.0.65 | Select-Object -First 1).IPAddress");
-            Assert.True(neighbour != src!.ToString(), "the rest of 11.250.0.0/24 (the internet) is not sent from the new address: " + neighbour);
-            Assert.True(Reach.SourceFor(mgr.WithHostRoutes(adapter), publicDevice)?.Equals(src) == true, "the app knows the address to use");
-            var publicSession = await mgr.StartWebSessionAsync(adapter, src, publicDevice, CancellationToken.None);
-            Assert.True(publicSession != null, "web session for the public-looking device");
-            Assert.Equal(src.ToString(), await Ps($"(Find-NetRoute -RemoteIPAddress {publicDevice} | Select-Object -First 1).IPAddress"), "browser would send from it");
-            mgr.EndWebSession();
-            Assert.Equal($"{publicDevice}/32", await Ps($"Get-NetRoute -DestinationPrefix {publicDevice}/32 | Select-Object -First 1 -ExpandProperty DestinationPrefix"),
-                "the device's own route stays after the session (it is removed with the addresses)");
+            Assert.True(neighbour != src.ToString(), "the rest of 11.250.0.0/24 (the internet) is not sent from the new address: " + neighbour);
 
-            // 5. Everything removed.
-            mgr.RemoveAll();
+            // 3. A typed-in address, then removed again.
+            var user = await net.AddUserAddressAsync(config.Id, IPAddress.Parse("10.250.90.5"), 24, CancellationToken.None);
+            Assert.True(user.Ok, "user address: " + user.Message);
+            Assert.Equal("10.250.90.5", await Ps("(Get-NetIPAddress -IPAddress 10.250.90.5).IPAddress"));
+            Assert.True(!(await net.AddUserAddressAsync(config.Id, IPAddress.Parse("8.8.4.4"), 24, CancellationToken.None)).Ok, "public address refused");
+            Assert.True((await net.RemoveAddressAsync(IPAddress.Parse("10.250.90.5"), CancellationToken.None)).Ok, "removed");
+            Assert.True(!(await net.RemoveAddressAsync(IPAddress.Parse(main), CancellationToken.None)).Ok, "the adapter's own address is never removed");
+
+            // 4. Stop: everything gone, adapter identical to the backup.
+            var stop = await net.StopAsync(CancellationToken.None);
+            Assert.True(stop.Ok && stop.Differences!.Count == 0, "restored: " + stop.Message);
             foreach (var a in new[] { ip, src })
                 Assert.Equal("", await Ps($"Get-NetIPAddress -IPAddress {a} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress"), $"{a} removed");
             Assert.Equal("", await Ps($"Get-NetRoute -DestinationPrefix {publicDevice}/32 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DestinationPrefix"), "route removed");
-            Assert.True(!mgr.HasChanges, "nothing left");
+            Assert.True(!net.Status.HasChanges && !net.Status.Active, "nothing left");
 
-            // 6. A crash leaves an address behind: the next start removes it.
-            var left = await mgr.AddFreeAddressAsync(adapter, Subnet.Parse("10.250.78.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
+            // 5. A crash leaves an address behind: the next start (service start) undoes it.
+            await net.StartAsync(config.Id, CancellationToken.None);
+            var left = await net.AddFreeAddressAsync(adapter, Subnet.Parse("10.250.78.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
             Assert.True(left != null, "second address");
-            var restarted = new TempAddressManager(_ => { }, dir);
-            Assert.True(restarted.CleanupLeftovers() >= 1, "leftover found after the 'crash'"); // + the DHCP coexistence switch on DHCP adapters
+            var restarted = new IsolatedNetwork(NetshControl.Instance, _ => { }, dir) { AllowVirtualAdapters = true };
+            Assert.True(restarted.Recover() >= 1, "leftover found after the 'crash'");
             Assert.Equal("", await Ps($"Get-NetIPAddress -IPAddress {left} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress"), "leftover removed");
         }
         finally
         {
-            mgr.RemoveAll();
-            new TempAddressManager(_ => { }, dir).CleanupLeftovers();
+            await net.StopAsync(CancellationToken.None);
+            new IsolatedNetwork(NetshControl.Instance, _ => { }, dir).Recover();
         }
-        // The machine's own network still works.
-        Assert.True(adapter.Addresses.Any(), "adapter still has its address");
-        Assert.True(await Ps($"(Get-NetIPAddress -IPAddress {main}).IPAddress") == main.ToString(), "main address untouched");
+        Assert.True(await Ps($"(Get-NetIPAddress -IPAddress {main}).IPAddress") == main, "main address untouched");
+    }
+
+    /// <summary>
+    /// The service over its real Windows pipe (ACL, caller check - the test process is both ends, so the exe path
+    /// matches): connect, start, join, then drop the connection like a crashing app: the service must restore the network.
+    /// </summary>
+    public static async Task TestRealWindowsServicePipe()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("NETSH_TEST") != "1")
+            throw new SkipException("NETSH_TEST=1 not set (CI sets it on its Windows machine)");
+        var config = CiAdapter();
+        string dir = Path.Combine(Path.GetTempPath(), "cf-svc-" + Guid.NewGuid().ToString("N")[..8]);
+        var net = new IsolatedNetwork(NetshControl.Instance, l => Console.WriteLine("     | " + l), dir) { AllowVirtualAdapters = true };
+        string pipe = "CameraFinder.Test." + Guid.NewGuid().ToString("N")[..8];
+        await using var service = new NetworkService(net, l => Console.WriteLine("     svc " + l), pipe, checkCaller: true) { OwnerGrace = TimeSpan.FromMilliseconds(200) };
+        service.Start();
+
+        var client = await NetworkServiceClient.TryConnectAsync(TimeSpan.FromSeconds(5), CancellationToken.None, pipe);
+        Assert.True(client != null, "connected through the ACL'd pipe and passed the caller check");
+        Assert.True((await client!.StartAsync(config.Id, CancellationToken.None)).Ok, "started through the service");
+        var ip = await client.AddFreeAddressAsync(ToAdapter(config), Subnet.Parse("10.250.79.0/24"), new HashSet<IPAddress>(), CancellationToken.None);
+        Assert.True(ip != null && client.Status.IsOurs(ip), "joined through the service");
+        bool refused = false;
+        try { await client.StartAsync("not-a-guid\" & calc", CancellationToken.None); } catch (InvalidOperationException) { refused = true; }
+        Assert.True(refused, "invalid adapter id refused");
+
+        await client.DisposeAsync(); // the app "crashes"
+        for (int i = 0; i < 50 && net.Status.HasChanges; i++) await Task.Delay(200);
+        Assert.True(!net.Status.HasChanges && !net.Status.Active, "network restored when the app disconnected");
+        Assert.Equal("", await Ps($"Get-NetIPAddress -IPAddress {ip} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress"), "address removed from Windows");
     }
 
     private static async Task<string> Ps(string command)

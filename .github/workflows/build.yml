@@ -51,6 +51,9 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      # Optional: base64 of a code-signing .pfx and its password, as repository secrets. Without them the build is unsigned.
+      SIGNING_CERT: ${{ secrets.SIGNING_CERT_BASE64 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -60,12 +63,14 @@ jobs:
       - name: Unit tests
         run: dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --unit-only
 
-      - name: Real Windows network changes (virtual IP, web session, one-device route, crash clean-up)
+      - name: Real Windows network changes (isolated mode, service pipe, crash recovery)
         env:
           NETSH_TEST: "1"
         run: |
-          dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --only TestRealWindowsVirtualIpAndWebSession | Tee-Object -FilePath netsh.txt
-          if (-not (Select-String -Path netsh.txt -Pattern "PASS TestRealWindowsVirtualIpAndWebSession" -Quiet)) { exit 1 }
+          foreach ($t in 'TestRealWindowsIsolatedNetwork', 'TestRealWindowsServicePipe') {
+            dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --only $t | Tee-Object -FilePath "$t.txt"
+            if (-not (Select-String -Path "$t.txt" -Pattern "PASS $t" -Quiet)) { exit 1 }
+          }
 
       - name: Version
         id: ver
@@ -80,6 +85,44 @@ jobs:
           dotnet publish src/CameraFinder.App -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:Version=${{ steps.ver.outputs.version }} -o publish
+
+      - name: Network service from the published exe (install, run, refuse other programs, stop, remove)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path publish\CameraFinder.exe).Path
+          sc.exe create CameraFinderNetwork binPath= "`"$exe`" --service" start= demand obj= LocalSystem | Out-Host
+          sc.exe start CameraFinderNetwork | Out-Host
+          Start-Sleep -Seconds 4
+          $state = (Get-Service CameraFinderNetwork).Status
+          if ($state -ne 'Running') { Get-Content "$env:ProgramData\CameraFinder\logs\service.log" -ErrorAction SilentlyContinue; throw "service is $state" }
+          # Another program (this PowerShell) must be refused: the service drops the connection without answering.
+          $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'CameraFinder.NetworkService.v1', [System.IO.Pipes.PipeDirection]::InOut)
+          $pipe.Connect(5000)
+          $w = New-Object System.IO.StreamWriter($pipe); $w.AutoFlush = $true
+          $r = New-Object System.IO.StreamReader($pipe)
+          try { $w.WriteLine('{"id":1,"method":"status"}'); $answer = $r.ReadLine() } catch { $answer = $null }
+          $pipe.Dispose()
+          if ($answer) { throw "the service answered a foreign program: $answer" }
+          Start-Sleep -Seconds 1
+          $log = Get-Content "$env:ProgramData\CameraFinder\logs\service.log"
+          $log | Out-Host
+          if (-not ($log -match 'Refused a connection')) { throw "refusal not logged" }
+          sc.exe stop CameraFinderNetwork | Out-Host
+          Start-Sleep -Seconds 3
+          if ((Get-Service CameraFinderNetwork).Status -ne 'Stopped') { throw "service did not stop" }
+          sc.exe delete CameraFinderNetwork | Out-Host
+
+      - name: Sign the exe (only when a code-signing certificate is configured)
+        if: env.SIGNING_CERT != ''
+        shell: pwsh
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:SIGNING_CERT))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_PASSWORD publish\CameraFinder.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx"
 
       - name: UI smoke test (demo run, screenshots of every window)
         # Runs the app's hidden --screenshot mode on the demo site in both themes. Fails the build if a window throws.
@@ -111,6 +154,17 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
           & $iscc /DAppVersion=${{ steps.ver.outputs.version }} /DSourceDir=..\publish installer\CameraFinder.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sign the installer (only when a code-signing certificate is configured)
+        if: env.SIGNING_CERT != ''
+        shell: pwsh
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:SIGNING_CERT))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          Get-ChildItem dist\*.exe | ForEach-Object { & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_PASSWORD $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx"
 
       - uses: actions/upload-artifact@v4
         with:

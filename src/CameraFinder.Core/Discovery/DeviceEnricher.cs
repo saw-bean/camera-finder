@@ -9,14 +9,37 @@ using CameraFinder.Core.Net;
 
 namespace CameraFinder.Core.Discovery;
 
+/// <summary>What step 4 of the scan checks on each device, and how long it waits.</summary>
+public sealed record EnrichOptions
+{
+    /// <summary>TCP ports checked on every device (see <see cref="DeviceEnricher.DefaultPorts"/>).</summary>
+    public IReadOnlyList<int> Ports { get; init; } = DeviceEnricher.DefaultPorts;
+    public TimeSpan PortTimeout { get; init; } = TimeSpan.FromMilliseconds(900);
+    /// <summary>Read NetBIOS names and reverse DNS.</summary>
+    public bool Names { get; init; } = true;
+    /// <summary>SNMP v2c read community to ask with, or null for no SNMP (the default: no guessing of communities).</summary>
+    public string? SnmpCommunity { get; init; }
+}
+
 /// <summary>
-/// Adds details to a found device: which common ports are open, the web page title and server name,
-/// and UPnP description. Read-only: it never logs in or sends credentials.
+/// Adds details to a found device: which ports are open, the web page title and server name, the UPnP description,
+/// service greetings, whether 554 is really RTSP, its name. Read-only: it never logs in or sends credentials.
 /// </summary>
 public sealed class DeviceEnricher : IDisposable
 {
-    /// <summary>80/443 web page, 554 RTSP video (cameras/recorders), 8080 alternate web, 8000 common camera SDK port.</summary>
+    /// <summary>
+    /// Web (80, 443, 8080, 8443), video (554 RTSP, 8000 camera SDK), management (21 FTP, 22 SSH, 23 Telnet),
+    /// industrial (102 S7, 502 Modbus, 4840 OPC UA, 20000 DNP3, 44818 EtherNet/IP), printers (515, 631, 9100),
+    /// computers (445, 3389), IoT (1883 MQTT).
+    /// </summary>
+    public static readonly int[] DefaultPorts = { 21, 22, 23, 80, 102, 443, 445, 502, 515, 554, 631, 1883, 3389, 4840, 8000, 8080, 8443, 9100, 20000, 44818 };
+
+    /// <summary>Kept for older callers: the web/video ports.</summary>
     public static readonly int[] Ports = { 80, 443, 554, 8000, 8080 };
+
+    private readonly EnrichOptions _options;
+
+    public DeviceEnricher(EnrichOptions? options = null) => _options = options ?? new EnrichOptions();
 
     // One client per laptop address to send from (null = the laptop's normal address).
     private readonly ConcurrentDictionary<string, HttpClient> _clients = new();
@@ -40,8 +63,42 @@ public sealed class DeviceEnricher : IDisposable
     public async Task EnrichAsync(Device d, string? ssdpDescriptionUrl, CancellationToken ct, IPAddress? source = null)
     {
         var http = ClientFor(source);
-        var open = await OpenPortsAsync(d.Ip, Ports, TimeSpan.FromMilliseconds(900), ct, source);
+        var open = await OpenPortsAsync(d.Ip, _options.Ports, _options.PortTimeout, ct, source);
         lock (d) foreach (var p in open) d.OpenPorts.Add(p);
+
+        var extras = new List<Task>();
+        foreach (int port in IdentityProbes.BannerPorts.Where(open.Contains))
+            extras.Add(Task.Run(async () =>
+            {
+                var banner = await IdentityProbes.BannerAsync(d.Ip, port, source, TimeSpan.FromSeconds(2), ct);
+                if (banner != null) lock (d) d.Banners[port] = banner;
+            }, ct));
+        if (open.Contains(554))
+            extras.Add(Task.Run(async () =>
+            {
+                var (rtsp, server) = await IdentityProbes.RtspOptionsAsync(d.Ip, 554, source, TimeSpan.FromSeconds(3), ct);
+                lock (d) { d.RtspConfirmed |= rtsp; d.RtspServer ??= server; }
+            }, ct));
+        if (_options.Names)
+            extras.Add(Task.Run(async () =>
+            {
+                var name = await IdentityProbes.NetbiosNameAsync(d.Ip, source, TimeSpan.FromSeconds(1), ct)
+                    ?? await IdentityProbes.ReverseDnsAsync(d.Ip, TimeSpan.FromSeconds(1.5), ct);
+                if (name != null) lock (d) d.Hostname ??= name;
+            }, ct));
+        if (_options.SnmpCommunity is { Length: > 0 } community)
+            extras.Add(Task.Run(async () =>
+            {
+                var vars = await new CameraFinder.Core.Health.SnmpClient { Timeout = TimeSpan.FromSeconds(1) }
+                    .GetAsync(d.Ip, community, new[] { "1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.2.0", "1.3.6.1.2.1.1.5.0" }, source, ct);
+                if (vars == null) return;
+                lock (d)
+                {
+                    d.SnmpDescription ??= vars.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.1.0")?.Text;
+                    d.SnmpObjectId ??= vars.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.2.0")?.Text;
+                    d.Hostname ??= vars.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.5.0")?.Text is { Length: > 0 } n ? n : null;
+                }
+            }, ct));
 
         string? url = PickWebUrl(d.Ip, open);
         if (url != null)
@@ -65,6 +122,13 @@ public sealed class DeviceEnricher : IDisposable
             }
             catch { /* description not reachable */ }
         }
+
+        try { await Task.WhenAll(extras); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        lock (d)
+        {
+            d.OsHint ??= IdentityProbes.OsFrom(d.Banners.Values.Append(d.Server).Append(d.SnmpDescription));
+            d.LastSeen = DateTime.Now;
+        }
     }
 
     public static string? PickWebUrl(IPAddress ip, ICollection<int> open)
@@ -72,6 +136,7 @@ public sealed class DeviceEnricher : IDisposable
         if (open.Contains(80)) return $"http://{ip}/";
         if (open.Contains(443)) return $"https://{ip}/";
         if (open.Contains(8080)) return $"http://{ip}:8080/";
+        if (open.Contains(8443)) return $"https://{ip}:8443/";
         return null;
     }
 

@@ -18,7 +18,7 @@ public sealed record Adapter(
 {
     /// <summary>
     /// Single devices reachable through a one-device route (devices in public ranges): the device and the laptop's
-    /// /32 address to send from. Added by <see cref="TempAddressManager"/>; empty for a freshly listed adapter.
+    /// /32 address to send from. Added by <see cref="IsolatedNetwork"/>; empty for a freshly listed adapter.
     /// </summary>
     public IReadOnlyList<(IPAddress Device, IPAddress Source)> HostRoutes { get; init; } = Array.Empty<(IPAddress, IPAddress)>();
 
@@ -30,6 +30,14 @@ public sealed record Adapter(
     {
         string ips = Addresses.Count == 0 ? "no IPv4" : string.Join(", ", Addresses.Select(a => $"{a.Address}/{a.Prefix}"));
         return $"{Name} ({ips})";
+    }
+
+    /// <summary>Hyper-V, VirtualBox, VMware, VPN and similar adapters: never the cable to a device.</summary>
+    public static bool LooksVirtual(string description)
+    {
+        string d = description.ToLowerInvariant();
+        return d.Contains("virtual") || d.Contains("hyper-v") || d.Contains("vmware") || d.Contains("vpn")
+            || d.Contains("loopback") || d.Contains("tap-") || d.Contains("wireguard") || d.Contains("tunnel");
     }
 
     /// <summary>Lists adapters that are up and are Ethernet or Wi-Fi. Wired adapters first.</summary>
@@ -46,9 +54,7 @@ public sealed record Adapter(
             if (!wired && !wifi) continue;
 
             // Skip common virtual adapters (Hyper-V, VirtualBox, VMware, VPNs) - they are not on the site network.
-            string d = nic.Description.ToLowerInvariant();
-            if (d.Contains("virtual") || d.Contains("hyper-v") || d.Contains("vmware") || d.Contains("vpn")
-                || d.Contains("loopback") || d.Contains("tap-") || d.Contains("wireguard")) continue;
+            if (LooksVirtual(nic.Description)) continue;
 
             IPInterfaceProperties props;
             try { props = nic.GetIPProperties(); } catch { continue; }

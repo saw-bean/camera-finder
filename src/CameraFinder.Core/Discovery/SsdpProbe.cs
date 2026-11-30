@@ -26,7 +26,7 @@ public static class SsdpProbe
         if (!text.StartsWith("HTTP/1.1 200", StringComparison.OrdinalIgnoreCase)
             && !text.StartsWith("NOTIFY", StringComparison.OrdinalIgnoreCase)) return null;
 
-        string? location = null, server = null;
+        string? location = null, server = null, type = null;
         foreach (var line in text.Split("\r\n"))
         {
             int colon = line.IndexOf(':');
@@ -35,8 +35,21 @@ public static class SsdpProbe
             string value = line[(colon + 1)..].Trim();
             if (key.Equals("LOCATION", StringComparison.OrdinalIgnoreCase)) location = value;
             else if (key.Equals("SERVER", StringComparison.OrdinalIgnoreCase)) server = value;
+            else if ((key.Equals("ST", StringComparison.OrdinalIgnoreCase) || key.Equals("NT", StringComparison.OrdinalIgnoreCase))
+                     && value.Contains(":device:", StringComparison.OrdinalIgnoreCase)) type = DeviceType(value);
         }
-        return new ProbeHit(from, null, null, null, server, location);
+        return new ProbeHit(from, null, null, null, server, location, Types: type);
+    }
+
+    /// <summary>"urn:schemas-upnp-org:device:InternetGatewayDevice:1" → "InternetGatewayDevice".</summary>
+    public static string? DeviceType(string urn)
+    {
+        int i = urn.IndexOf(":device:", StringComparison.OrdinalIgnoreCase);
+        if (i < 0) return null;
+        string rest = urn[(i + 8)..];
+        int colon = rest.IndexOf(':');
+        string t = colon < 0 ? rest : rest[..colon];
+        return t.Length is > 0 and <= 64 ? t : null;
     }
 
     /// <summary>Reads friendlyName, manufacturer and modelName from a UPnP device description XML.</summary>

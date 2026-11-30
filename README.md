@@ -2,22 +2,38 @@
 
 **[⬇ Download for Windows (latest installer)](https://github.com/saw-bean/camera-finder/releases/latest/download/CameraFinder-Setup.exe)** · [All releases](https://github.com/saw-bean/camera-finder/releases)
 
-A Windows tool for security installers and service technicians. Plug into the site network, press **Scan**, and it lists every camera, door controller and other device on the cable — **any brand** — with its IP, manufacturer and web page. Click **Open web page** to go straight to the device's login page.
+A Windows tool for installers and service technicians. Plug into the device network, press **Scan**, and it lists every IP device on the cable - **cameras, NVRs, door controllers, PLCs, I/O modules, sensors, switches, routers, printers, servers, embedded Linux devices, any brand** - says what each one is (with how sure it is), and opens its web interface in a built-in browser. No more changing the laptop's IP settings by hand for every unfamiliar device.
 
-It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it does not depend on each brand's own discovery protocol. It also finds devices whose IP is in a range you don't know: it hears them on the wire, temporarily joins that range, and sweeps it.
+It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it does not depend on each brand's own discovery protocol. It finds devices whose IP is in a range you don't know: it hears them on the wire, temporarily joins that range **on the Ethernet port only** (isolated mode), and sweeps it. Wi-Fi and your internet route are never touched, and everything is put back when you are done - even after a crash.
+
+📘 [User guide](docs/USER_GUIDE.md) · 🛠 [Network troubleshooting](docs/NETWORK_TROUBLESHOOTING.md) · ✅ [Test plan](docs/TEST_PLAN.md) · 🚀 [Release and deployment](docs/RELEASE.md)
+
+## What's inside
+
+| Page | |
+|---|---|
+| **Dashboard** | Ethernet link and IP configuration, isolated mode, devices found / reachable, IP conflicts, latest devices. |
+| **Device Discovery** | The scan, the device list (type + confidence, manufacturer, ports) and the selected device's live panel. Right-click: open web/HTTPS, RTSP info, copy IP/MAC, details, save profile, reconnect, diagnose, forget. |
+| **Device Inventory** | Saved devices with names, types, notes, links and ports (SQLite). Follows a device by MAC when its IP changes. CSV/JSON export, JSON import. |
+| **Network Manager** | Every adapter's full configuration; isolated mode with the saved original settings and every change; add an address by hand (with conflict checks). |
+| **Browser** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. |
+| **Network Diagnostics** | Link, DHCP, duplicate IPs, subnet mismatch, overlapping ranges, gateway conflicts - each with what to do; ping, TCP check, ARP and route tables. |
+| **Discovery History** | Every scan, and what is new or gone since the one before. |
+| **Settings** | Candidate ranges, timeouts, concurrency, extra ports, SNMP, logins, theme, trusted certificates. |
 
 ## How it works
 
 | Step | What the app does |
 |---|---|
+| 0. Cache | Reads the adapter's neighbor (ARP) table: devices the laptop already talked to. |
 | 1. Listen | Captures ARP, DHCP and broadcast/multicast traffic (needs Npcap) to learn which IP ranges are on the cable. |
-| 2. Probe | Sends ONVIF (WS-Discovery) and UPnP (SSDP) searches, plus the manufacturers' own "finder tool" protocols (see below), so quiet cameras answer. |
-| 3. Join ranges | For each new range, adds a temporary IP to the laptop (e.g. `10.0.5.251`). Windows checks the address is free first; if another device uses it, another is tried. |
-| 4. ARP sweep | ARPs every address in each range. Every device must answer ARP, even if it ignores ping. |
-| 5. Details | Looks up the manufacturer from the MAC (offline IEEE database), checks ports 80/443/554/8000/8080, reads the web page title and ONVIF/UPnP model. |
-| 6. Clean up | Removes the temporary IPs when you close the app — and on the next start if the app crashed. |
+| 2. Probe | ONVIF (WS-Discovery), UPnP (SSDP), mDNS and the manufacturers' own "finder tool" protocols (see below), so quiet devices answer. |
+| 3. Join ranges | Isolated mode adds an address in each range heard (and in your candidate ranges) to the Ethernet port. Windows checks it is free first. A range Wi-Fi uses is never taken over: those devices get a one-device route. |
+| 4. Sweep | ARPs every address in each range (every device must answer ARP, even if it ignores ping), then pings the rest. |
+| 5. Identify | Checks 20 common ports (web, RTSP, SSH/Telnet/FTP, Modbus, S7, EtherNet/IP, OPC UA, DNP3, printer, RDP/SMB, MQTT), reads web titles, service greetings, RTSP, NetBIOS/DNS names, UPnP descriptions and (if enabled) SNMP, then classifies each device with a confidence level and the evidence. |
+| 6. Clean up | **Restore network** or closing the app removes every change and checks the adapter matches the settings saved before. After a crash or restart the service does it by itself. |
 
-The temporary IPs are added with `skipassource`, so the laptop's normal traffic keeps using its own address. On DHCP adapters, Windows' *DHCP/static coexistence* is turned on during the scan and turned off again afterwards.
+The network changes are made by the **Camera Finder Network** service (installed with the app, LocalSystem). The app itself runs **without administrator rights**; the service only accepts the Camera Finder program, only allows a few narrow, validated operations (add/remove an address, a one-device route) on physical Ethernet adapters, and undoes them when the app closes.
 
 ## Install
 
@@ -27,33 +43,33 @@ The temporary IPs are added with `skipassource`, so the laptop's normal traffic 
 
 > Npcap's free licence allows up to 5 computers and does not allow it to be bundled inside another installer, which is why setup downloads it from npcap.com rather than including it. Nothing enforces the 5-computer limit; staying within it is up to you (more needs an [Npcap OEM](https://npcap.com/oem/) licence).
 
-Requirements: Windows 10 version 2004 or later / Windows 11, administrator rights (to add temporary IPs).
+Requirements: Windows 10 version 2004 or later / Windows 11 (64-bit). Setup needs administrator rights once (it installs the network service); the app itself runs as a normal user. The built-in browser uses Microsoft Edge WebView2, included in Windows 11 and current Windows 10.
 
 ### Updates
 
-Updates install themselves. On start, the app asks GitHub (`api.github.com`) whether a newer release exists. If one does, it downloads the installer in the background, checks it against the SHA-256 GitHub publishes for it, and installs it silently when you close Camera Finder (after the temporary IPs are removed), so the next start is the new version. Nothing interrupts you on site; the status bar says an update is waiting, and clicking it installs right away and restarts the app. With no internet (common on site networks) the check is silently skipped and tried again next start.
+Updates install themselves. On start, the app asks GitHub (`api.github.com`) whether a newer release exists. If one does, it downloads the installer in the background, checks it against the SHA-256 GitHub publishes for it, and installs it when you close Camera Finder (after the network is restored; Windows asks for permission because the service is updated), so the next start is the new version. Nothing interrupts you on site; the status bar says an update is waiting, and clicking it installs right away and restarts the app. With no internet (common on site networks) the check is silently skipped and tried again next start.
 
 To publish an update (maintainers): push a version tag, e.g. `git tag v0.2.0 && git push origin v0.2.0`. CI builds the installer and attaches it to a new release.
 
 ## Use
 
-1. Plug the laptop into the camera/door network (the NVR's switch is a good spot).
-2. Start **Camera Finder**, pick the wired adapter, press **Scan**.
-3. Wait for the listen time (30 s default — longer finds more quiet devices).
+1. Plug the laptop into the device or its switch. Wi-Fi can stay connected (it is never changed).
+2. Start **Camera Finder**, open **Device Discovery**, pick the **Ethernet** adapter, press **Scan**. The first time, it asks to start isolated mode on that port.
+3. Wait for the listen time (30 s default - longer finds more quiet devices).
    Looking for one device? Type its IP or MAC (or the last digits of the MAC on its label, e.g. `3456`) in **Stop when found** before pressing Scan: the scan stops as soon as it appears and selects it. **Stop** at any time also keeps everything found so far.
-4. Double-click a device, or select it and press **Open web page** (works during a scan too - the scan stops first).
-5. **Export CSV…** saves the list for the job file.
-6. Close the app (or press **Remove temporary IPs**) when you're done.
+4. Double-click a device, or right-click → **Open web interface**. It opens in the built-in browser.
+5. **Save device profile / notes…** keeps a name and notes for next time; **Export CSV…** saves the list for the job file.
+6. **Restore network** (or close the app) when you're done.
 
-**Open web page for any device, whatever its network.** If a device is in a range the laptop isn't in (e.g. a new Hikvision on `192.0.0.64`, or a range beyond the 6 joined automatically), *Open web page* first adds a temporary IP on the scan adapter in the device's range, checks the device's ports, then opens its page. The temporary IP is picked **close to the device** (the top of the /26 around it, e.g. `192.0.0.126` for `.64`), so the laptop is inside the device's own subnet even when its mask is smaller than /24 (255.255.255.128 … .240) — otherwise the device would send its replies to its gateway. A device with a **public-looking address** on a closed camera network (e.g. `11.0.0.64`, set by hand by an installer) gets a `/32` address and a route **for that one device only**, so the laptop's internet traffic to the rest of that range is not touched; addresses the laptop itself uses (its DNS server or gateway) are never routed. Every check (ports, page title, ping, trace, ONVIF, live video, ffmpeg, SNMP) connects from the temporary IP — Windows never picks a `skipassource` address by itself — and ffprobe, which cannot choose its address, goes through a small local relay that does. Scanning a Wi-Fi adapter while an Ethernet cable is connected shows a note to pick the Ethernet adapter. Only a device behind a router (in a network routed through a gateway) cannot be reached this way. In safe mode it asks before adding the IP. Like all temporary IPs, it is removed when you close the app or press *Remove temporary IPs*.
-
-**While the page is open, the laptop switches over to the device's network.** A temporary IP alone is not enough for the browser: it is added with `skipassource`, so Windows never sends from it and the device would never see a reply address in its own range. When you open the page, Camera Finder makes that IP a normal (main) address and adds a route to the device through the scan adapter (active only, never saved), so the browser and any plugin reach the device just as if you had set the laptop's IP by hand. This also wins over Wi-Fi or a VPN that uses the same range. A small *Web page open* window shows what changed. Close it (or press *Done - restore network*, open another device's page, press *Remove temporary IPs*, or close the app) and everything goes back to normal. If the app crashes, the change is undone on the next start. Internet on that adapter may not work while the page is open. When the laptop already has a normal address in the device's range, nothing is changed.
+**Any device, any range.** If a device is in a range the laptop isn't in (e.g. a new Hikvision on `192.0.0.64`), *Open web interface* first adds an address in that range (e.g. `192.0.0.62`) through isolated mode, checks the device's ports, then opens its page - in the browser itself, no proxy or binding tricks. In safe mode it asks first.
 
 **Ping** (continuous, like `ping -t`) opens a window for the selected device: one line per second, running totals (sent, lost %, min/avg/max) and a clear **DOWN** / **UP** line when it stops or starts answering - handy while a camera reboots or a cable is moved. Open several at once. For a device in another range it adds a temporary IP first (asks in safe mode) and pings from it.
 
-**Demo (test site)** scans a simulated site instead of the real network: 12 devices of different brands spread over five IP ranges, including quiet cameras, a door controller, a camera on its factory-default IP and one with a self-assigned IP. Nothing is sent and the laptop's settings are not changed, so it is safe for testing and training anywhere. *Open web page* in demo shows the temporary-IP step without opening a browser.
+**Demo (training site)**: start `CameraFinder.exe --demo` to get a *Demo* option that scans a simulated site (12 devices of different brands over five IP ranges). Nothing is sent and nothing is changed. It is hidden in normal use so simulated results can never be mistaken for real ones.
 
 **Safe mode** only listens and sends discovery probes. It never changes the laptop's network settings and never sweeps. Use it on sensitive client networks.
+
+**No guessing.** Camera Finder never tries passwords or SNMP communities it was not given: a camera is only tried with the login saved for it (reusing the last working login on other cameras is an option, off by default), and SNMP is off until you enter the site's read community.
 
 ### Manufacturer discovery protocols
 
@@ -116,7 +132,8 @@ The Demo site has a simulated fault on several cameras (restart loop on 192.168.
 
 - **One VLAN at a time.** Layer 2 stops at the VLAN boundary — plug into each network separately.
 - **Devices with no IP yet** (waiting for DHCP) are not listed; the app never runs a DHCP server, because a rogue DHCP server can break a client's network.
-- **Devices that never transmit**, in a range nothing else uses, can only be found if they answer ONVIF/UPnP.
+- **Devices that never transmit**, in a range nothing else uses, can only be found if they answer ONVIF/UPnP, or if you add their range under *Candidate ranges* in Settings.
+- **Ranges larger than /22** are not swept whole (only the /24 around the laptop's address), so a scan stays a few minutes at most.
 - **Manufacturer** is the company the MAC address is registered to. It can be a parent company or chip maker (e.g. Avigilon cameras show as *Motorola Solutions*; some controllers show the network module maker).
 - **No web page** (some door controllers): use the manufacturer's software (e.g. EntraPass/KT-Finder for Kantech).
 - The app never guesses passwords or changes device settings. It logs in only with a login you typed or saved, and only to read (ONVIF queries, RTSP video, SNMP reads).
@@ -133,17 +150,22 @@ dotnet publish src/CameraFinder.App -c Release -r win-x64 --self-contained true 
 iscc installer\CameraFinder.iss                                          # installer (Inno Setup 6)
 ```
 
-GitHub Actions builds the installer on every push (`.github/workflows/build.yml`). Push a tag like `v0.1.0` to publish a release.
+GitHub Actions builds the installer on every push (`.github/workflows/build.yml`), runs the real Windows network and service tests, and screenshots every page. Push a tag like `v1.0.0` to publish a release. See [docs/RELEASE.md](docs/RELEASE.md) for signing and [docs/TEST_PLAN.md](docs/TEST_PLAN.md) for the hardware tests.
 
 ### Project layout
 
 ```
-src/CameraFinder.Core   discovery engine (no external dependencies)
+src/CameraFinder.Core   engine (no NuGet dependencies; SQLite is the one built into Windows)
   Capture/              passive listening via Npcap/libpcap, Ethernet/ARP frame parser
-  Discovery/            ONVIF + SSDP probes, ARP sweep, port/web checks, ScanEngine
-  Net/                  adapters, subnet maths, temporary address manager, OUI database
+  Discovery/            ONVIF, SSDP, vendor probes, ARP/ping sweep, neighbor table, identity probes, classifier, ScanEngine
+  Net/                  adapters and their configuration, isolated mode (journal, restore), netsh control, subnet maths, OUI database
+  Service/              the network service: named-pipe protocol, request validation, caller check, Windows service host
+  Data/                 SQLite inventory, history, settings, certificate exceptions (versioned migrations)
+  Diagnostics/          route table, findings with explanations
+  Health/               camera health check, live bandwidth, delay, SNMP switch ports, path trace
+  Logging/              structured (JSON lines) log
   Export/               CSV export
-src/CameraFinder.App    Windows Forms app
+src/CameraFinder.App    Windows Forms app: sidebar pages, WebView2 browser; also the service (--service)
 tests/                  test runner (unit tests + live tests with a fake camera)
 installer/              Inno Setup script
 ```

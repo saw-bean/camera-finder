@@ -116,7 +116,7 @@ public sealed class DemoSite : IPassiveCapture, IArpResolver, IAddressJoiner, IP
         {
             var existing = _joined.FirstOrDefault(j => subnet.Contains(j.Address));
             if (existing.Address != null) return existing.Address;
-            var ip = TempAddressManager.Candidates(subnet, near).FirstOrDefault(c => !avoid.Contains(c) && !_byIp.ContainsKey(c.ToString()));
+            var ip = IsolatedNetwork.Candidates(subnet, near).FirstOrDefault(c => !avoid.Contains(c) && !_byIp.ContainsKey(c.ToString()));
             if (ip != null) _joined.Add((ip, subnet.Prefix));
             return ip;
         }
@@ -129,7 +129,7 @@ public sealed class DemoSite : IPassiveCapture, IArpResolver, IAddressJoiner, IP
         {
             var block = Subnet.Of(device, 24);
             var source = _joined.FirstOrDefault(j => j.Prefix == 32 && block.Contains(j.Address)).Address
-                ?? TempAddressManager.Candidates(block, device).FirstOrDefault(c => !avoid.Contains(c) && !_byIp.ContainsKey(c.ToString()));
+                ?? IsolatedNetwork.Candidates(block, device).FirstOrDefault(c => !avoid.Contains(c) && !_byIp.ContainsKey(c.ToString()));
             if (source == null) return null;
             if (!_joined.Contains((source, 32))) _joined.Add((source, 32));
             if (!_hostRoutes.Any(r => r.Device.Equals(device))) _hostRoutes.Add((device, source));

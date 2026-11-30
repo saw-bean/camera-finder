@@ -9,7 +9,8 @@ public sealed record ProbeHit(
     IPAddress Ip, string? Model, string? Name, string? Manufacturer, string? Server, string? DescriptionUrl,
     string? Mac = null,        // reported by the device itself (manufacturer protocols)
     bool Camera = false,       // the protocol only exists on cameras / recorders
-    string? Protocol = null);  // manufacturer protocol name, shown in "Found by"
+    string? Protocol = null,   // manufacturer protocol name, shown in "Found by"
+    string? Types = null);     // announced device types (WS-Discovery Types, UPnP deviceType)
 
 /// <summary>ONVIF WS-Discovery: the standard almost every professional IP camera answers, whatever the brand.</summary>
 public static class OnvifProbe
@@ -64,7 +65,7 @@ public static class OnvifProbe
         string? model = Scope(scopes, "hardware");
         string? name = Scope(scopes, "name");
         string? mfr = Scope(scopes, "mfr") ?? Scope(scopes, "manufacturer");
-        return new ProbeHit(ip, model, name, mfr, null, null, Camera: IsOnvif(types, scopes));
+        return new ProbeHit(ip, model, name, mfr, null, null, Camera: IsOnvif(types, scopes), Types: types);
     }
 
     /// <summary>
