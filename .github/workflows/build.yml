@@ -113,14 +113,14 @@ jobs:
 
           # The app as a normal (non-administrator) user must reach the service: that is how technicians run it.
           $pw = 'Cf!' + [guid]::NewGuid().ToString('N').Substring(0, 16) + 'aA1'
-          net user cfuser $pw /add | Out-Host
+          net user cfuser $pw /add /y | Out-Host
           New-Item -ItemType Directory C:\CameraFinderTest\out | Out-Null
           icacls C:\CameraFinderTest\out /grant 'cfuser:(OI)(CI)M' | Out-Host
           $cred = New-Object System.Management.Automation.PSCredential('cfuser', (ConvertTo-SecureString $pw -AsPlainText -Force))
           $p = Start-Process -FilePath $exe -ArgumentList '--check-service', 'C:\CameraFinderTest\out\check.txt' -Credential $cred -LoadUserProfile -WorkingDirectory C:\CameraFinderTest\out -Wait -PassThru
           $result = Get-Content C:\CameraFinderTest\out\check.txt -ErrorAction SilentlyContinue
           Write-Output "As a standard user: $result (exit $($p.ExitCode))"
-          net user cfuser /delete | Out-Host
+          net user cfuser /delete /y | Out-Host
           if ($p.ExitCode -ne 0 -or -not ($result -like 'OK*')) { Get-Content "$env:ProgramData\CameraFinder\logs\service.log" | Select-Object -Last 20; throw "a standard user could not use the service" }
 
           sc.exe stop CameraFinderNetwork | Out-Host
