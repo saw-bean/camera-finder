@@ -29,31 +29,85 @@ public sealed class NetworkServiceClient : INetworkManager, IAsyncDisposable
         {
             await pipe.ConnectAsync((int)timeout.TotalMilliseconds, ct);
             // Another program could create a pipe with this name first: only talk to the Camera Finder exe itself.
-            if (OperatingSystem.IsWindows() && !ServerIsCameraFinder(pipe)) { await pipe.DisposeAsync(); return null; }
+            if (OperatingSystem.IsWindows() && !ServerIsCameraFinder(pipe))
+            {
+                LastError = "Something other than the Camera Finder service answered on its pipe; not using it.";
+                await pipe.DisposeAsync();
+                return null;
+            }
             var client = new NetworkServiceClient(pipe);
             var hello = await client.CallAsync(new PipeRequest { Method = "hello" }, ct);
             client.ServiceVersion = hello.ServiceVersion;
+            LastError = null;
             return client;
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            LastError = ex switch
+            {
+                TimeoutException => "The service is not running (no answer on its pipe).",
+                UnauthorizedAccessException => "Windows refused access to the service's pipe.",
+                IOException => "The service closed the connection (it only accepts the Camera Finder program installed next to it).",
+                _ => ex.Message,
+            };
             await pipe.DisposeAsync();
             return null;
         }
     }
 
+    /// <summary>Why the last <see cref="TryConnectAsync"/> returned null (for the UI and --check-service).</summary>
+    public static string? LastError { get; private set; }
+
     public bool Connected => _pipe.IsConnected;
 
+    /// <summary>
+    /// Is the program behind the pipe the Camera Finder service? A normal user cannot open a LocalSystem process to
+    /// read its path, so ask the Service Control Manager (which any user may query) for the process id of the
+    /// installed "CameraFinderNetwork" service - only administrators can install or change a service - and compare.
+    /// The same process (tests) and a readable matching exe path are also accepted.
+    /// </summary>
     private static bool ServerIsCameraFinder(NamedPipeClientStream pipe)
     {
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid)) return false;
+        if (pid == (uint)Environment.ProcessId) return true;
+        if (ServicePid(ServiceHost.ServiceName) is uint svc && svc == pid) return true;
         string? path = NetworkService.ProcessPath(pid);
         string? self = Environment.ProcessPath;
         return path != null && self != null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Process id of a running service, from the Service Control Manager (null if not installed or not running).</summary>
+    public static uint? ServicePid(string name)
+    {
+        IntPtr scm = OpenSCManagerW(null, null, 0x0001 /* SC_MANAGER_CONNECT */);
+        if (scm == IntPtr.Zero) return null;
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, name, 0x0004 /* SERVICE_QUERY_STATUS */);
+            if (svc == IntPtr.Zero) return null;
+            try
+            {
+                var buf = new byte[36]; // SERVICE_STATUS_PROCESS
+                if (!QueryServiceStatusEx(svc, 0 /* SC_STATUS_PROCESS_INFO */, buf, buf.Length, out _)) return null;
+                uint state = BitConverter.ToUInt32(buf, 4);
+                uint pid = BitConverter.ToUInt32(buf, 28);
+                return state == 4 /* RUNNING */ && pid != 0 ? pid : null;
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+    }
+
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint processId);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatusEx(IntPtr service, int level, byte[] buffer, int size, out int needed);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(IntPtr h);
 
     private async Task<PipeResponse> CallAsync(PipeRequest req, CancellationToken ct)
     {

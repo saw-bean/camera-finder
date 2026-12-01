@@ -10,6 +10,9 @@ internal static class Program
         // The same exe is the network service (installed by setup, runs as LocalSystem). No UI in that mode.
         if (args.Contains("--service")) return ServiceHost.RunAsService();
         if (args.Contains("--service-console")) return ServiceHost.RunInConsole();
+        // Troubleshooting (and CI): can this user reach the service? Writes the result to the file given, exit code 0 = yes.
+        int check = Array.IndexOf(args, "--check-service");
+        if (check >= 0) return CheckService(check + 1 < args.Length ? args[check + 1] : null);
 
         // Only one copy at a time: two copies would fight over isolated mode.
         using var mutex = new Mutex(true, @"Global\CameraFinder.SingleInstance", out bool first);
@@ -38,5 +41,17 @@ internal static class Program
         // Hidden: --demo shows the simulated training site (no real network is touched). Not part of normal use.
         Application.Run(new MainForm(services) { ScreenshotFolder = shots, DemoAvailable = shots != null || args.Contains("--demo") });
         return 0;
+    }
+
+    private static int CheckService(string? outFile)
+    {
+        var client = NetworkServiceClient.TryConnectAsync(TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult();
+        string result = client != null
+            ? $"OK: connected to the Camera Finder network service (protocol {client.ServiceVersion}) as {Environment.UserName}."
+            : $"FAILED as {Environment.UserName}: {NetworkServiceClient.LastError} Service process: {NetworkServiceClient.ServicePid(ServiceHost.ServiceName)?.ToString() ?? "not running"}.";
+        client?.DisposeAsync().AsTask().Wait();
+        if (outFile != null) File.WriteAllText(outFile, result);
+        else MessageBox.Show(result, "Camera Finder", MessageBoxButtons.OK, client != null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        return client != null ? 0 : 1;
     }
 }
