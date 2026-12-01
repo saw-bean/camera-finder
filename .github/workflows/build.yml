@@ -116,6 +116,8 @@ jobs:
           net user cfuser $pw /add /y | Out-Host
           New-Item -ItemType Directory C:\CameraFinderTest\out | Out-Null
           icacls C:\CameraFinderTest\out /grant 'cfuser:(OI)(CI)M' | Out-Host
+          # Start-Process passes on this (admin) environment: give the test user its own temp folders to unpack into.
+          $env:TEMP = 'C:\CameraFinderTest\out'; $env:TMP = $env:TEMP; $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = 'C:\CameraFinderTest\out\bundle'
           $cred = New-Object System.Management.Automation.PSCredential('cfuser', (ConvertTo-SecureString $pw -AsPlainText -Force))
           $p = Start-Process -FilePath $exe -ArgumentList '--check-service', 'C:\CameraFinderTest\out\check.txt' -Credential $cred -LoadUserProfile -WorkingDirectory C:\CameraFinderTest\out -Wait -PassThru
           $result = Get-Content C:\CameraFinderTest\out\check.txt -ErrorAction SilentlyContinue
