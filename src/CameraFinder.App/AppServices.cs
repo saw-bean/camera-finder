@@ -88,9 +88,12 @@ internal sealed class AppServices
         else
         {
             Mode = NetworkMode.None;
-            NetworkNote = "The Camera Finder network service is not running, so isolated mode is not available. " +
-                          "Reinstall Camera Finder (it installs the service), or start it in Services (\"Camera Finder Network\").";
-            Log.Warn(NetworkNote);
+            bool running = OperatingSystem.IsWindows() && NetworkServiceClient.ServicePid(ServiceHost.ServiceName) != null;
+            NetworkNote = running
+                ? $"The Camera Finder network service is running, but Camera Finder could not connect to it: {NetworkServiceClient.LastError} Isolated mode is not available."
+                : "The Camera Finder network service is not running, so isolated mode is not available. " +
+                  "Start it in Services (\"Camera Finder Network\"), or reinstall Camera Finder (it installs the service).";
+            Log.Warn(NetworkNote + $" ({NetworkServiceClient.LastError})");
         }
         NetworkChanged?.Invoke();
     }

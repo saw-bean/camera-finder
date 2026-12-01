@@ -89,7 +89,10 @@ jobs:
       - name: Network service from the published exe (install, run, refuse other programs, stop, remove)
         shell: pwsh
         run: |
-          $exe = (Resolve-Path publish\CameraFinder.exe).Path
+          # Installed like setup does: in a folder normal users can read but not change.
+          New-Item -ItemType Directory C:\CameraFinderTest | Out-Null
+          Copy-Item publish\CameraFinder.exe C:\CameraFinderTest\
+          $exe = 'C:\CameraFinderTest\CameraFinder.exe'
           sc.exe create CameraFinderNetwork binPath= "`"$exe`" --service" start= demand obj= LocalSystem | Out-Host
           sc.exe start CameraFinderNetwork | Out-Host
           Start-Sleep -Seconds 4
@@ -107,6 +110,21 @@ jobs:
           $log = Get-Content "$env:ProgramData\CameraFinder\logs\service.log"
           $log | Out-Host
           if (-not ($log -match 'Refused a connection')) { throw "refusal not logged" }
+
+          # The app as a normal (non-administrator) user must reach the service: that is how technicians run it.
+          $pw = 'Cf!' + [guid]::NewGuid().ToString('N').Substring(0, 16) + 'aA1'
+          net user cfuser $pw /add /y | Out-Host
+          New-Item -ItemType Directory C:\CameraFinderTest\out | Out-Null
+          icacls C:\CameraFinderTest\out /grant 'cfuser:(OI)(CI)M' | Out-Host
+          # Start-Process passes on this (admin) environment: give the test user its own temp folders to unpack into.
+          $env:TEMP = 'C:\CameraFinderTest\out'; $env:TMP = $env:TEMP; $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = 'C:\CameraFinderTest\out\bundle'
+          $cred = New-Object System.Management.Automation.PSCredential('cfuser', (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $p = Start-Process -FilePath $exe -ArgumentList '--check-service', 'C:\CameraFinderTest\out\check.txt' -Credential $cred -LoadUserProfile -WorkingDirectory C:\CameraFinderTest\out -Wait -PassThru
+          $result = Get-Content C:\CameraFinderTest\out\check.txt -ErrorAction SilentlyContinue
+          Write-Output "As a standard user: $result (exit $($p.ExitCode))"
+          net user cfuser /delete /y | Out-Host
+          if ($p.ExitCode -ne 0 -or -not ($result -like 'OK*')) { Get-Content "$env:ProgramData\CameraFinder\logs\service.log" | Select-Object -Last 20; throw "a standard user could not use the service" }
+
           sc.exe stop CameraFinderNetwork | Out-Host
           Start-Sleep -Seconds 3
           if ((Get-Service CameraFinderNetwork).Status -ne 'Stopped') { throw "service did not stop" }
