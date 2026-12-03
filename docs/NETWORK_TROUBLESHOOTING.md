@@ -26,6 +26,17 @@ The *Found by* column says "Not reachable - ..." with the reason:
 
 Then right-click → **Reconnect (check again)**.
 
+## A device shows "no IP" (found by MAC only)
+
+It is waiting for a DHCP server and there is none on the cable (typical for a Kantech controller in factory DHCP
+mode). Double-click it to give it an address. If it does not take it within a couple of minutes:
+
+- Power-cycle it, or press its reset/enrol button, so it asks again at once.
+- Check the activity log: "Another DHCP server answers on this cable" means the site's server should give it an
+  address - check that server's scope or reservations instead.
+- Some controllers only accept an address from their maker's tool or keep a static address after a reset; use the
+  maker's utility (KT-Finder for Kantech) with the MAC shown.
+
 ## The device's range is the same as Wi-Fi's
 
 Example: the camera is 192.168.1.64 on the cable, and the Wi-Fi network is also 192.168.1.0/24. Windows can only send a

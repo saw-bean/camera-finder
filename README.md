@@ -61,6 +61,8 @@ To publish an update (maintainers): push a version tag, e.g. `git tag v0.2.0 && 
 5. **Save device profile / notes…** keeps a name and notes for next time; **Export CSV…** saves the list for the job file.
 6. **Restore network** (or close the app) when you're done.
 
+**Devices with no IP at all.** A controller in factory "DHCP" mode (e.g. Kantech KT-400 / KT-1) plugged into the laptop has no address, so it is listed by its **MAC** (and the name it asks with, e.g. `KT-3A-07-19`) as *no IP*. Double-click it: Camera Finder answers that one MAC with a temporary address (DHCP, Ethernet only, isolated mode), then checks it and opens its page like any other device. Needs Npcap.
+
 **Any device, any range.** If a device is in a range the laptop isn't in (e.g. a new Hikvision on `192.0.0.64`), *Open web interface* first adds an address in that range (e.g. `192.0.0.62`) through isolated mode, checks the device's ports, then opens its page - in the browser itself, no proxy or binding tricks. In safe mode it asks first.
 
 **Ping** (continuous, like `ping -t`) opens a window for the selected device: one line per second, running totals (sent, lost %, min/avg/max) and a clear **DOWN** / **UP** line when it stops or starts answering - handy while a camera reboots or a cable is moved. Open several at once. For a device in another range it adds a temporary IP first (asks in safe mode) and pings from it.

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using CameraFinder.Core.Capture;
 using CameraFinder.Core.Data;
+using CameraFinder.Core.Dhcp;
 using CameraFinder.Core.Discovery;
 using CameraFinder.Core.Export;
 using CameraFinder.Core.Health;
@@ -43,7 +44,7 @@ internal sealed class MainForm : Form, IShell
     private readonly ComboBox _adapters = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 3) };
     private readonly FluentButton _refresh = Btn("↻", minWidth: 32);
     private readonly CheckBox _safeMode = new() { Text = "Safe mode", AutoSize = true, Margin = new Padding(14, 6, 3, 0) };
-    private readonly TextBox _find = new() { Width = 190, PlaceholderText = "IP or MAC", Margin = new Padding(3, 4, 3, 3) };
+    private readonly TextBox _find = new() { Width = 190, PlaceholderText = "IP, MAC or its last digits", Margin = new Padding(3, 4, 3, 3) };
     private readonly CheckBox _demo = new() { Text = "Demo (training site)", AutoSize = true, Margin = new Padding(10, 6, 3, 0) };
     private readonly ComboBox _listen = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 70, Margin = new Padding(3, 5, 3, 3) };
     private int ListenSeconds => _listen.SelectedItem is int s ? s : 30;
@@ -332,12 +333,23 @@ internal sealed class MainForm : Form, IShell
             Item("Diagnose", d => { ShowPage(_diagnostics); _diagnostics.Diagnose(d.Ip); return Task.CompletedTask; }),
             Item("Forget device", d => { ForgetDevice(d); return Task.CompletedTask; }),
         });
+        // Devices with no IP (heard only by MAC, asking for an address): their own two actions.
+        var give = new ToolStripMenuItem("Give it an address (DHCP)…", null, async (_, _) => { if (SelectedWaiting() is { } c) await GiveAddressAsync(c); });
+        var copyMac = new ToolStripMenuItem("Copy MAC address", null, (_, _) => { if (SelectedWaiting() is { } c) Ui.Copy(c.Mac); });
+        _menu.Items.Insert(0, give);
+        _menu.Items.Insert(1, copyMac);
         _menu.Opening += (_, e) =>
         {
+            var w = SelectedWaiting();
             var d = Selected();
-            if (d == null) { e.Cancel = true; return; }
+            if (d == null && w == null) { e.Cancel = true; return; }
             foreach (ToolStripItem i in _menu.Items)
-                if (i.Tag is Func<Device, bool> ok) i.Enabled = ok(d);
+            {
+                bool forWaiting = i == give || i == copyMac;
+                i.Visible = w != null ? forWaiting : !forWaiting;
+                if (d != null && i.Tag is Func<Device, bool> ok) i.Enabled = ok(d);
+            }
+            give.Enabled = w?.LeasedIp == null;
         };
     }
 
@@ -369,7 +381,11 @@ internal sealed class MainForm : Form, IShell
         _stop.Click += (_, _) => _cts?.Cancel();
         _find.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _scan.Enabled) { e.SuppressKeyPress = true; _scan.PerformClick(); } };
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
-        _list.DoubleClick += async (_, _) => await OpenSelectedAsync();
+        _list.DoubleClick += async (_, _) =>
+        {
+            if (SelectedWaiting() is { LeasedIp: null } c) await GiveAddressAsync(c);
+            else await OpenSelectedAsync();
+        };
         _list.ColumnClick += (_, e) => Sort(e.Column);
         _panel.OpenWebPage += async _ => await OpenSelectedAsync();
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
@@ -518,6 +534,7 @@ internal sealed class MainForm : Form, IShell
             _demoSite.ForgetJoined();
         }
         _browser.CloseAll();
+        StopDhcp();
         var r = await _svc.StopIsolationAsync();
         AppendLog(r.Message);
         if (r.Differences is { Count: > 0 } d) AppendLog("Differences from the saved settings: " + string.Join(" ", d));
@@ -605,6 +622,18 @@ internal sealed class MainForm : Form, IShell
             UpsertRow(d);
             if (wanted != null && _foundTarget == null && _cts is { IsCancellationRequested: false } && d.Matches(wanted)) StopAtFound(d);
         });
+        _engine.WaitingClientSeen += c => Post(() =>
+        {
+            if (_engine != engine) return;
+            UpsertWaitingRow(c);
+            if (wanted != null && _foundTarget == null && _cts is { IsCancellationRequested: false } && c.Matches(wanted))
+            {
+                AppendLog($"Found {c.Mac}{(c.Hostname != null ? $" ({c.Hostname})" : "")}: it has no IP address and is asking for one. Double-click it to give it an address.");
+                if (_rows.TryGetValue(WaitingKey(c.Mac), out var row)) { _list.SelectedItems.Clear(); row.Selected = true; row.EnsureVisible(); }
+                _foundTarget = new Device(IPAddress.Any) { Mac = c.Mac };
+                _cts.Cancel();
+            }
+        });
         _engine.Progress += (phase, pct) => Post(() => { if (_engine == engine) { _status.Text = phase; _progress.Value = pct; } });
 
         try
@@ -619,6 +648,8 @@ internal sealed class MainForm : Form, IShell
             {
                 var hit = _foundTarget ?? _engine.Devices.FirstOrDefault(x => x.Matches(wanted));
                 if (hit != null) { AppendLog($"Found {hit.Ip} ({hit.Description})."); SelectRow(hit); }
+                else if (_engine.WaitingForAddress.FirstOrDefault(w => w.Matches(wanted)) is { } w)
+                    AppendLog($"Found {w.Mac}: it has no IP address and is asking for one. Double-click it to give it an address.");
                 else AppendLog($"{wanted} was not found. Check the cable/VLAN, try a longer listen time, or leave the box empty to see everything.");
             }
         }
@@ -626,7 +657,13 @@ internal sealed class MainForm : Form, IShell
         {
             int n = _engine.Devices.Count;
             foreach (var d in _engine.Devices) UpsertRow(d);
-            if (_foundTarget != null)
+            if (_foundTarget?.Ip.Equals(IPAddress.Any) == true)
+            {
+                // A device with no IP (found by MAC): its row is already selected.
+                AppendLog($"Scan stopped at {_foundTarget.Mac}. {n} other device(s) found so far are listed.");
+                if (_rows.TryGetValue(WaitingKey(_foundTarget.Mac!), out var row)) { _list.SelectedItems.Clear(); row.Selected = true; row.EnsureVisible(); }
+            }
+            else if (_foundTarget != null)
             {
                 AppendLog($"Found {_foundTarget.Ip} ({_foundTarget.Description}) - scan stopped. {n} device(s) found so far are listed.");
                 SelectRow(_foundTarget);
@@ -697,6 +734,9 @@ internal sealed class MainForm : Form, IShell
     }
 
     private Device? Selected() => _list.SelectedItems.Count == 1 ? _list.SelectedItems[0].Tag as Device : null;
+
+    /// <summary>The selected row when it is a device that has no IP (heard asking for one), else null.</summary>
+    private DhcpClient? SelectedWaiting() => _list.SelectedItems.Count == 1 ? _list.SelectedItems[0].Tag as DhcpClient : null;
 
     /// <summary>Shows the selected device in the device panel, which checks it automatically.</summary>
     private void UpdateButtons() => _panel.ShowDevice(Selected(), scanning: _stop.Enabled);
@@ -908,6 +948,127 @@ internal sealed class MainForm : Form, IShell
         _status.Text = "Ready";
     }
 
+    // ------------------------------------------------------------------ devices found by MAC only (no IP)
+
+    private DhcpResponder? _dhcp;
+
+    private static string WaitingKey(string mac) => "mac:" + mac.ToUpperInvariant();
+
+    /// <summary>A row for a device that has no IP: it is only known by its MAC (it is asking for an address).</summary>
+    private void UpsertWaitingRow(DhcpClient c)
+    {
+        string key = WaitingKey(c.Mac);
+        if (!_rows.TryGetValue(key, out var item))
+        {
+            item = new ListViewItem("") { Tag = c };
+            for (int i = 1; i < _list.Columns.Count; i++) item.SubItems.Add("");
+            _rows[key] = item;
+            _list.Items.Add(item);
+        }
+        item.Tag = c;
+        string? vendor = OuiDatabase.Default.Lookup(c.Mac);
+        var (type, _) = DeviceClassifier.Describe(c, vendor);
+        item.Text = c.LeasedIp ?? "no IP";
+        item.SubItems[1].Text = c.Hostname ?? c.VendorClass ?? "";
+        item.SubItems[2].Text = type;
+        item.SubItems[3].Text = vendor ?? "";
+        item.SubItems[4].Text = c.Mac;
+        item.SubItems[5].Text = "";
+        item.SubItems[6].Text = c.LeasedIp != null ? $"Got {c.LeasedIp} from Camera Finder (DHCP)" :
+            _dhcp?.IsApproved(c.Mac) == true ? "Waiting for it to ask again (DHCP)…" : "Has no IP - asking for one (DHCP)";
+        item.ForeColor = Theme.Warn;
+        UpdateDeviceCount();
+    }
+
+    /// <summary>
+    /// Gives a device that has no IP an address with Camera Finder's DHCP responder, so it can be reached: picks a
+    /// free private range, joins it in isolated mode, answers that device's MAC only, then checks it like any other
+    /// device once it has accepted the address.
+    /// </summary>
+    private async Task GiveAddressAsync(DhcpClient c)
+    {
+        if (_demoSite != null)
+        {
+            AppendLog($"DEMO: would give {c.Mac} ({c.Hostname}) an address such as 192.168.254.100 and then open its page. Demo devices have no real network.");
+            return;
+        }
+        if (_engine == null || _scanAdapter is not { } scanAdapter) { AppendLog("Run a scan first."); return; }
+        if (_safeMode.Checked)
+        {
+            MessageBox.Show(this, "Safe mode is on: Camera Finder will not give addresses to devices. Turn safe mode off to do this.",
+                "Give it an address", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!PassiveListener.IsAvailable(out _))
+        {
+            MessageBox.Show(this, "Giving a device an address needs Npcap (it answers on the Ethernet port only). Install Npcap from npcap.com, then try again.",
+                "Give it an address", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (_engine.DhcpServers.Count > 0 && MessageBox.Show(this,
+                $"This cable already has a DHCP server ({string.Join(", ", _engine.DhcpServers)}). Normally it gives the device its address, " +
+                $"and a second server can confuse other devices.\n\nCamera Finder only answers {c.Mac}. Give it an address anyway?",
+                "Give it an address", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+        var adapter = Adapter.List().FirstOrDefault(a => a.Id == scanAdapter.Id) ?? scanAdapter;
+        if (!await EnsureIsolationAsync(adapter) || _svc.Network == null) return;
+        try
+        {
+            if (_dhcp == null)
+            {
+                var laptop = AdapterConfig.ReadAll().SelectMany(a => a.Addresses.Select(x => (IPAddress.Parse(x.Ip), x.Prefix)));
+                var range = DhcpResponder.PickRange(laptop) ?? throw new InvalidOperationException("No free private range to hand out addresses from.");
+                var avoid = _engine.Devices.Select(d => d.Ip).ToHashSet();
+                var serverIp = await _svc.Network.AddFreeAddressAsync(adapter, range, avoid, CancellationToken.None)
+                    ?? throw new InvalidOperationException($"Isolated mode could not add an address in {range} (see the log).");
+                string? dev = PassiveListener.FindDevice(adapter.Id, adapter.Name) ?? throw new InvalidOperationException("Npcap does not see this adapter.");
+                var mac = Convert.FromHexString(new string(adapter.Mac.Where(Uri.IsHexDigit).ToArray()));
+                _dhcp = new DhcpResponder(PassiveListener.OpenFrameIo(dev), serverIp, range, mac, AppendLog);
+                _dhcp.ClientSeen += client => Post(() => OnDhcpClient(client));
+                _dhcp.OtherServerSeen += ip => Post(() => AppendLog($"Note: a DHCP server at {ip} also answers on this cable."));
+                _dhcp.Start();
+                AppendLog($"Camera Finder answers DHCP on {adapter.Name} from {serverIp} ({range}), for the devices you choose only.");
+                ShowNetworkState();
+            }
+            var ip = _dhcp.Approve(c.Mac, _engine.Devices.Select(d => d.Ip).ToHashSet());
+            UpsertWaitingRow(c);
+            AppendLog($"{c.Mac} will get {ip} as soon as it asks again - most devices retry within a minute; power-cycling it makes it ask at once.");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("Could not give it an address: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "Give it an address", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async void OnDhcpClient(DhcpClient c)
+    {
+        if (_engine == null) return;
+        if (c.LeasedIp == null)
+        {
+            if (!_engine.Devices.Any(d => string.Equals(d.Mac, c.Mac, StringComparison.OrdinalIgnoreCase))) UpsertWaitingRow(c);
+            return;
+        }
+        // It took the address: now it is a normal device. Check it (ports, web page, type) and select it.
+        var d = _engine.AddLeased(IPAddress.Parse(c.LeasedIp), c.Mac, c.Hostname);
+        if (_rows.Remove(WaitingKey(c.Mac), out var old)) _list.Items.Remove(old);
+        UpsertRow(d);
+        SelectRow(d);
+        await Task.Delay(2000); // let it finish starting its services
+        await ReconnectAsync(d);
+        AppendLog(d.WebUrl != null
+            ? $"{c.Mac} is now at {d.Ip}: double-click it to open {d.WebUrl}. Set its permanent address there (or in the maker's software) before you leave."
+            : $"{c.Mac} is now at {d.Ip}, but has no web page on the usual ports. Use the maker's software (e.g. Kantech's KT-Finder or EntraPass) to configure it.");
+    }
+
+    private void StopDhcp()
+    {
+        if (_dhcp == null) return;
+        _dhcp.Dispose();
+        _dhcp = null;
+        AppendLog("Stopped answering DHCP. Devices keep the address they were given until their lease runs out (1 hour) or they restart.");
+    }
+
     /// <summary>Adds addresses through isolated mode, starting it first (with consent) when needed. UI thread only.</summary>
     private sealed class IsolationJoiner(MainForm form, Adapter adapter) : IAddressJoiner
     {
@@ -1063,6 +1224,7 @@ internal sealed class MainForm : Form, IShell
         // Let the engine wind down before undoing its network changes, so it cannot add an address afterwards.
         try { _scanEngineTask?.Wait(TimeSpan.FromSeconds(8)); } catch { /* cancelled or failed: fine */ }
         _browser.CloseAll();
+        StopDhcp();
         if (_svc.NetworkStatus.Active || _svc.NetworkStatus.HasChanges)
         {
             _status.Text = "Restoring the network…";

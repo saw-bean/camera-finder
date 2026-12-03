@@ -140,6 +140,32 @@ public static class DeviceClassifier
         }
     }
 
+    /// <summary>
+    /// What a device that has no IP yet (heard only asking for one over DHCP) probably is, from its MAC's maker, the
+    /// name it asks with (DHCP option 12) and its vendor class (option 60). Shown as "Possibly ..." unless clear.
+    /// </summary>
+    public static (string Text, List<string> Evidence) Describe(Dhcp.DhcpClient c, string? vendor)
+    {
+        var why = new List<string> { "Has no IP address: it is asking for one (DHCP) and nothing answers" };
+        string v = (vendor ?? "").ToLowerInvariant();
+        string host = c.Hostname ?? "";
+        if (vendor != null) why.Add("MAC made by " + vendor);
+        if (c.Hostname != null) why.Add($"Asks with the name \"{c.Hostname}\"");
+        if (c.VendorClass != null) why.Add($"Identifies itself as \"{c.VendorClass}\"");
+        // Kantech KT-1/KT-400 use names "KT-xx-xx-xx" (last six digits of the MAC) and the 00:50:F9 block.
+        bool ktName = host.StartsWith("KT-", StringComparison.OrdinalIgnoreCase);
+        if (v.Contains("kantech") || ktName)
+            return (ktName && v.Contains("kantech") ? "Access control (Kantech)" : "Possibly access control (Kantech)", why);
+        foreach (var (key, cat, points) in Vendors)
+            if (v.Contains(key))
+                return (points >= 3 ? Device.CategoryName(cat) : "Possibly " + Device.CategoryName(cat).ToLowerInvariant(), why);
+        string vc = c.VendorClass ?? "";
+        if (vc.StartsWith("MSFT", StringComparison.OrdinalIgnoreCase)) return ("Computer (Windows)", why);
+        if (vc.StartsWith("android", StringComparison.OrdinalIgnoreCase)) return ("Phone / tablet (Android)", why);
+        if (vc.StartsWith("udhcp", StringComparison.OrdinalIgnoreCase)) return ("Possibly embedded Linux", why);
+        return ("Unknown (no IP yet)", why);
+    }
+
     /// <summary>True when any of <paramref name="words"/> appears as a whole word (so "dvr" does not match "advrt").</summary>
     public static bool ContainsWord(string haystack, params string[] words)
     {

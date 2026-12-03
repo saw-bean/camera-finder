@@ -79,6 +79,9 @@ public sealed class DemoSite : IPassiveCapture, IArpResolver, IAddressJoiner, IP
     public bool IsAvailable(out string? error) { error = null; return true; }
     public string? FindDevice(string adapterId, string adapterName) => "demo0";
 
+    /// <summary>The demo's access controller that has no IP address (waiting for DHCP).</summary>
+    public const string KantechMac = "00:50:F9:3A:07:19";
+
     public void Listen(string device, TimeSpan duration, CancellationToken ct, Action<Observation> onObservation)
     {
         var events = new List<Observation>();
@@ -87,6 +90,10 @@ public sealed class DemoSite : IPassiveCapture, IArpResolver, IAddressJoiner, IP
             if (d.Heard) events.Add(new Observation(IPAddress.Parse(d.Ip), d.Mac));
             if (d.MentionedOnly) events.Add(new Observation(IPAddress.Parse(d.Ip), null));
         }
+        // A Kantech KT-400 in its factory DHCP mode, plugged in with no DHCP server: no IP, found only by its MAC.
+        events.Add(new Observation(IPAddress.Any, KantechMac, new Dhcp.DhcpCodec.Captured(
+            new Dhcp.DhcpMessage { Op = 1, Type = Dhcp.DhcpType.Discover, ClientMac = Convert.FromHexString(KantechMac.Replace(":", "")), Hostname = "KT-3A-07-19" },
+            KantechMac, IPAddress.Any, Dhcp.DhcpCodec.ClientPort, Dhcp.DhcpCodec.ServerPort)));
         var gap = TimeSpan.FromTicks(Math.Max(0, duration.Ticks / (events.Count + 1)));
         foreach (var o in events)
         {
