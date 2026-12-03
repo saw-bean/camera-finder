@@ -57,6 +57,8 @@ internal sealed class MainForm : Form, IShell
 
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private readonly DevicePanel _panel = new();
+    // Devices open in their own window (double-click): their checks run there, not in the side panel as well.
+    private readonly Dictionary<Device, DeviceWindow> _windows = new(ReferenceEqualityComparer.Instance);
     private readonly FluentButton _speed = Btn("Speed test (iperf3)…");
     private readonly FluentButton _export = Btn("Export CSV…");
     private readonly FluentButton _removeIps = Btn("Restore network");
@@ -319,6 +321,7 @@ internal sealed class MainForm : Form, IShell
         }
         _menu.Items.AddRange(new ToolStripItem[]
         {
+            Item("Open device window", d => { OpenDeviceWindow(d); return Task.CompletedTask; }),
             Item("Open web interface", _ => OpenSelectedAsync()),
             Item("Open HTTPS interface", d => OpenSelectedAsync(https: true), d => d.OpenPorts.Contains(443) || d.OpenPorts.Contains(8443)),
             Item("Open in external browser", d => OpenSelectedAsync(external: true)),
@@ -384,12 +387,13 @@ internal sealed class MainForm : Form, IShell
         _list.DoubleClick += async (_, _) =>
         {
             if (SelectedWaiting() is { LeasedIp: null } c) await GiveAddressAsync(c);
-            else await OpenSelectedAsync();
+            else if (Selected() is { } d) OpenDeviceWindow(d);
         };
         _list.ColumnClick += (_, e) => Sort(e.Column);
         _panel.OpenWebPage += async _ => await OpenSelectedAsync();
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
+        _panel.PopOutRequested += OpenDeviceWindow;
         _speed.Click += (_, _) => new SpeedTestWindow(this).Show(this);
         _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
@@ -604,6 +608,7 @@ internal sealed class MainForm : Form, IShell
         _scanAdapter = adapter;
         _profiles = LoadProfiles();
 
+        CloseDeviceWindows();
         _panel.Tools = CreateDeviceTools();
         _list.Items.Clear();
         UpdateDeviceCount();
@@ -739,7 +744,40 @@ internal sealed class MainForm : Form, IShell
     private DhcpClient? SelectedWaiting() => _list.SelectedItems.Count == 1 ? _list.SelectedItems[0].Tag as DhcpClient : null;
 
     /// <summary>Shows the selected device in the device panel, which checks it automatically.</summary>
-    private void UpdateButtons() => _panel.ShowDevice(Selected(), scanning: _stop.Enabled);
+    private void UpdateButtons()
+    {
+        var d = Selected();
+        if (d != null && _windows.ContainsKey(d)) _panel.ShowElsewhere(d);
+        else _panel.ShowDevice(d, scanning: _stop.Enabled);
+    }
+
+    /// <summary>Opens the device in its own window (or brings its window to the front).</summary>
+    private void OpenDeviceWindow(Device d)
+    {
+        if (_panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
+        if (_windows.TryGetValue(d, out var open) && !open.IsDisposed)
+        {
+            if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+            open.Activate();
+            return;
+        }
+        var w = new DeviceWindow(d, tools, scanning: _stop.Enabled, this);
+        // Web page, ping and trace work on the selected row: select the window's device first.
+        w.OpenWebPage += dev => { SelectRow(dev); _ = OpenSelectedAsync(); };
+        w.PingRequested += (dev, _) => { SelectRow(dev); _ = PingSelectedAsync(); };
+        w.TraceRequested += (dev, _) => { SelectRow(dev); _ = TraceSelectedAsync(); };
+        w.FormClosed += (_, _) => { _windows.Remove(d); if (!IsDisposed) UpdateButtons(); };
+        _windows[d] = w;
+        UpdateButtons();
+        w.Show(this);
+    }
+
+    /// <summary>A new scan: the windows' checks belong to the old one.</summary>
+    private void CloseDeviceWindows()
+    {
+        foreach (var w in _windows.Values.ToList()) w.Close();
+        _windows.Clear();
+    }
 
     /// <summary>How the device panel reaches and checks devices during this scan: the real network, or the demo site.</summary>
     private DeviceTools CreateDeviceTools()
@@ -768,6 +806,7 @@ internal sealed class MainForm : Form, IShell
                 Reach = Reach, IsTemporary = _ => false, Health = () => new HealthCheck(demo, demo, demo, demo), Live = demo,
                 DemoLogin = new Credentials("admin", "demo"), SafeMode = () => _safeMode.Checked, Log = AppendLog,
                 Switches = new SwitchDirectory(new DemoSwitch()), SwitchCandidates = Candidates, SourceFor = SourceFor, Communities = Communities,
+                Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)),
             };
         }
         return new DeviceTools
@@ -787,6 +826,7 @@ internal sealed class MainForm : Form, IShell
             SaveCommunity = c => _svc.Logins.Save(CommunityKey, new Credentials("snmp", c)),
             ReuseSiteLogin = () => _svc.Settings.ReuseSiteLogin,
             SnmpEnabled = () => _svc.Settings.SnmpEnabled,
+            Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)),
         };
     }
 
@@ -1057,7 +1097,7 @@ internal sealed class MainForm : Form, IShell
         await Task.Delay(2000); // let it finish starting its services
         await ReconnectAsync(d);
         AppendLog(d.WebUrl != null
-            ? $"{c.Mac} is now at {d.Ip}: double-click it to open {d.WebUrl}. Set its permanent address there (or in the maker's software) before you leave."
+            ? $"{c.Mac} is now at {d.Ip}: double-click it for its window, where "Open web page" opens {d.WebUrl}. Set its permanent address there (or in the maker's software) before you leave."
             : $"{c.Mac} is now at {d.Ip}, but has no web page on the usual ports. Use the maker's software (e.g. Kantech's KT-Finder or EntraPass) to configure it.");
     }
 
@@ -1186,7 +1226,11 @@ internal sealed class MainForm : Form, IShell
         _listen.Enabled = !scanning;
         if (!scanning) _progress.Value = 0;
         _progress.Visible = scanning;
-        if (!scanning) _panel.ScanFinished();
+        if (!scanning)
+        {
+            _panel.ScanFinished();
+            foreach (var w in _windows.Values) w.Panel.ScanFinished();
+        }
         ShowNetworkState();
     }
 
@@ -1282,6 +1326,25 @@ internal sealed class MainForm : Form, IShell
 
             await Task.Delay(15000); // the device panel checks the selected camera on its own: health, live bandwidth, video
             Snap(this, Path.Combine(folder, $"{theme}-3b-device-panel.png"));
+
+            // The camera in its own window: plain-language overview, then the video tab.
+            if (Selected() is { } camSel)
+            {
+                OpenDeviceWindow(camSel);
+                if (_windows.GetValueOrDefault(camSel) is { } dw)
+                {
+                    await Task.Delay(15000);
+                    Snap(dw, Path.Combine(folder, $"{theme}-3c-device-window.png"));
+                    dw.Panel.ShowTab("Video & network");
+                    await Task.Delay(800);
+                    Snap(dw, Path.Combine(folder, $"{theme}-3d-device-window-video.png"));
+                    dw.Panel.ShowTab("Details");
+                    await Task.Delay(500);
+                    Snap(dw, Path.Combine(folder, $"{theme}-3e-device-window-details.png"));
+                    dw.Close();
+                    await Task.Delay(300);
+                }
+            }
 
             await PingSelectedAsync();
             await Task.Delay(5000);
