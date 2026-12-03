@@ -38,6 +38,31 @@ port back exactly as it was.
 6. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
+## Devices with no IP address (found by MAC only)
+
+Some devices - Kantech KT-400 and KT-1 door controllers are the classic case - come in "DHCP" mode: they wait for a
+DHCP server to give them an address. Plugged straight into the laptop there is none, so they have **no IP at all**
+and no IP scanner can see them. Camera Finder hears them asking (this needs Npcap) and lists them with their **MAC**,
+the name they ask with (a Kantech asks as `KT-xx-xx-xx`) and their maker, in amber, with *no IP* in the address
+column.
+
+To reach one:
+
+1. Double-click it (or right-click → **Give it an address (DHCP)…**).
+2. Camera Finder starts isolated mode if needed, joins a free private range (e.g. `192.168.254.0/24`) on the Ethernet
+   port, and answers **that device's MAC only** with an address such as `192.168.254.100`.
+3. The device takes it the next time it asks - usually within a minute; power-cycling it makes it ask at once.
+4. The row turns into a normal device, is checked (ports, web page, type) and selected. Double-click to open its web
+   page and **set its permanent address there** (or with the maker's software, e.g. KT-Finder / EntraPass).
+
+Looking for a particular one? Type its MAC, or just the last digits from its label (e.g. `3A0719`), in
+**Stop when found** before scanning.
+
+Safety: Camera Finder never answers a device you did not choose, gives no gateway or DNS (the device can only talk to
+the laptop), uses 1-hour leases, never answers on Wi-Fi, and stops when you press Restore network or close the app.
+If the cable already has a DHCP server, it says so and asks before answering - normally the site's server should give
+the address. Not available in safe mode.
+
 ## Isolated mode - what it does and does not do
 
 - Changes **only the Ethernet adapter you scan**. Wi-Fi, VPN and virtual adapters are never changed.

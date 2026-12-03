@@ -89,8 +89,9 @@ public static class PassiveListener
     {
         EnsureResolver();
         var err = new byte[ErrBufSize];
-        // snaplen 128 is enough for ARP and IP headers; promiscuous off - we only need broadcast/multicast and our own traffic.
-        IntPtr handle = pcap_open_live(device, 128, 0, 250, err);
+        // snaplen 600 covers ARP, IP headers and a DHCP request with its name and maker options; promiscuous off -
+        // we only need broadcast/multicast and our own traffic.
+        IntPtr handle = pcap_open_live(device, 600, 0, 250, err);
         if (handle == IntPtr.Zero)
             throw new InvalidOperationException("Could not open capture device: " + ErrorText(err));
 
@@ -172,4 +173,54 @@ public static class PassiveListener
     [DllImport(Lib, CharSet = CharSet.Ansi)] private static extern IntPtr pcap_open_live(string device, int snaplen, int promisc, int toMs, byte[] errbuf);
     [DllImport(Lib)] private static extern int pcap_next_ex(IntPtr p, out IntPtr header, out IntPtr data);
     [DllImport(Lib)] private static extern void pcap_close(IntPtr p);
+    [DllImport(Lib)] private static extern int pcap_sendpacket(IntPtr p, byte[] buf, int size);
+
+    /// <summary>Opens the adapter for reading and sending whole frames (the DHCP responder for devices without an address).</summary>
+    public static Dhcp.IFrameIo OpenFrameIo(string device)
+    {
+        EnsureResolver();
+        var err = new byte[ErrBufSize];
+        IntPtr handle = pcap_open_live(device, 1600, 0, 250, err);
+        if (handle == IntPtr.Zero) throw new InvalidOperationException("Could not open capture device: " + ErrorText(err));
+        return new FrameIo(handle);
+    }
+
+    private sealed class FrameIo(IntPtr handle) : Dhcp.IFrameIo
+    {
+        private IntPtr _h = handle;
+        private readonly object _send = new();
+
+        public void Run(Action<byte[]> onFrame, CancellationToken ct)
+        {
+            int caplenOffset = OperatingSystem.IsWindows() ? 8 : IntPtr.Size * 2;
+            while (!ct.IsCancellationRequested && _h != IntPtr.Zero)
+            {
+                int rc = pcap_next_ex(_h, out IntPtr header, out IntPtr data);
+                if (rc == 0) continue;
+                if (rc < 0) break;
+                int caplen = Marshal.ReadInt32(header, caplenOffset);
+                if (caplen <= 0 || caplen > 65535) continue;
+                var buffer = new byte[caplen];
+                Marshal.Copy(data, buffer, 0, caplen);
+                onFrame(buffer);
+            }
+        }
+
+        public void Send(byte[] frame)
+        {
+            lock (_send)
+            {
+                if (_h == IntPtr.Zero) throw new ObjectDisposedException(nameof(FrameIo));
+                if (pcap_sendpacket(_h, frame, frame.Length) != 0) throw new InvalidOperationException("Npcap could not send the frame.");
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_send)
+            {
+                if (_h != IntPtr.Zero) { pcap_close(_h); _h = IntPtr.Zero; }
+            }
+        }
+    }
 }

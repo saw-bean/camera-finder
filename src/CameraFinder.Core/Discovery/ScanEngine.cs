@@ -310,6 +310,12 @@ public sealed class ScanEngine
         if (cut.Count > 0)
             Say($"{cut.Count} device(s) cannot be reached with the current configuration: " +
                 string.Join("; ", cut.GroupBy(d => d.UnreachableReason).Select(g => $"{string.Join(", ", g.Take(5).Select(d => d.Ip))}{(g.Count() > 5 ? " ..." : "")} - {g.Key}")));
+        var waiting = WaitingForAddress;
+        if (waiting.Count > 0)
+            Say($"{waiting.Count} device(s) have no IP address and are waiting for one from a DHCP server" +
+                (_dhcpServers.IsEmpty ? " (there is none on this cable)" : "") + ": " +
+                string.Join(", ", waiting.Select(w => w.Mac + (w.Hostname != null ? $" ({w.Hostname})" : ""))) +
+                ". Right-click one → \"Give it an address (DHCP)\" to reach it.");
         var conflicts = _devices.Values.Where(d => d.ConflictingMacs.Count > 0).ToList();
         foreach (var d in conflicts) Say($"IP address conflict: {d.Ip} is used by {d.Mac} and {string.Join(", ", d.ConflictingMacs)}.");
 
@@ -400,8 +406,63 @@ public sealed class ScanEngine
         catch (Exception ex) { Say("Probe error: " + ex.Message); }
     }
 
+    /// <summary>Devices heard asking for an address (DHCP) that have none: found by MAC only.</summary>
+    public IReadOnlyCollection<Dhcp.DhcpClient> WaitingForAddress =>
+        _waiting.Values.Where(w => !_devices.Values.Any(d => d.Mac != null && d.Mac.Equals(w.Mac, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    /// <summary>
+    /// A device that has just got an address from Camera Finder's DHCP responder: added to the results (it was only
+    /// known by MAC), keeping its DHCP name.
+    /// </summary>
+    public Device AddLeased(IPAddress ip, string mac, string? hostname)
+    {
+        Upsert(ip, mac, DiscoverySource.Passive);
+        var d = _devices[ip];
+        lock (d) { d.Hostname ??= hostname; d.UnreachableReason = null; }
+        _waiting.TryRemove(mac, out _);
+        DeviceChanged?.Invoke(d);
+        return d;
+    }
+
+    /// <summary>DHCP servers that answered on the cable during the scan.</summary>
+    public IReadOnlyCollection<IPAddress> DhcpServers => _dhcpServers.Keys.ToList();
+
+    /// <summary>A device without an address asked for one (it can be given one with the DHCP responder).</summary>
+    public event Action<Dhcp.DhcpClient>? WaitingClientSeen;
+
+    private readonly ConcurrentDictionary<string, Dhcp.DhcpClient> _waiting = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<IPAddress, byte> _dhcpServers = new();
+
+    private void OnDhcp(Dhcp.DhcpCodec.Captured c, HashSet<IPAddress> own)
+    {
+        var m = c.Message;
+        if (c.FromServer)
+        {
+            if (!own.Contains(c.SourceIp) && Ipv4.IsUsableHost(c.SourceIp) && _dhcpServers.TryAdd(c.SourceIp, 0))
+                Say($"A DHCP server answers on this cable: {c.SourceIp}.");
+            return;
+        }
+        if (!c.FromClient || m.Op != 1) return;
+        string mac = Dhcp.DhcpResponder.Normalize(m.Mac);
+        if (Ipv4.IsUsableHost(m.ClientIp) && !own.Contains(m.ClientIp))
+        {
+            // Renewing: it has an address already.
+            Upsert(m.ClientIp, mac, DiscoverySource.Passive);
+            if (m.Hostname != null && _devices.TryGetValue(m.ClientIp, out var d)) lock (d) d.Hostname ??= m.Hostname;
+            return;
+        }
+        bool isNew = !_waiting.ContainsKey(mac);
+        var client = _waiting.AddOrUpdate(mac,
+            _ => new Dhcp.DhcpClient { Mac = mac, Hostname = m.Hostname, VendorClass = m.VendorClass, RequestedIp = m.RequestedIp?.ToString(), Requests = 1 },
+            (_, old) => old with { Hostname = m.Hostname ?? old.Hostname, VendorClass = m.VendorClass ?? old.VendorClass, Requests = old.Requests + 1, LastSeen = DateTime.Now });
+        if (isNew)
+            Say($"{mac}{(client.Hostname != null ? $" ({client.Hostname})" : "")} has no IP address and is asking for one (DHCP).");
+        WaitingClientSeen?.Invoke(client);
+    }
+
     private void OnObservation(Observation o, HashSet<IPAddress> own)
     {
+        if (o.Dhcp != null) { OnDhcp(o.Dhcp, own); return; }
         if (own.Contains(o.Ip) || !Ipv4.IsUsableHost(o.Ip)) return;
         if (o.Mac == null) { _mentioned.TryAdd(o.Ip, 0); return; }
         Upsert(o.Ip, o.Mac, DiscoverySource.Passive);

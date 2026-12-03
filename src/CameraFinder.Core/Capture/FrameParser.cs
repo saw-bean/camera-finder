@@ -7,7 +7,9 @@ namespace CameraFinder.Core.Capture;
 /// <summary>Something learned from one captured frame.</summary>
 /// <param name="Ip">IPv4 address seen.</param>
 /// <param name="Mac">MAC that owns <paramref name="Ip"/>, or null when the IP was only mentioned (e.g. the target of an ARP request).</param>
-public readonly record struct Observation(IPAddress Ip, string? Mac);
+/// <param name="Dhcp">A DHCP message in the frame (a device asking for an address has no IP yet: then
+/// <paramref name="Ip"/> is 0.0.0.0 and the device is known only by its MAC).</param>
+public readonly record struct Observation(IPAddress Ip, string? Mac, Dhcp.DhcpCodec.Captured? Dhcp = null);
 
 /// <summary>
 /// Parses raw Ethernet frames and pulls out addresses that are trustworthy for "who is on this cable":
@@ -36,6 +38,8 @@ public static class FrameParser
         }
         var payload = frame[offset..];
 
+        if (Dhcp.DhcpCodec.FromFrame(frame) is { } dhcp)
+            result.Add(new Observation(dhcp.SourceIp, dhcp.FromClient ? dhcp.Message.Mac : dhcp.SourceMac, dhcp));
         if (etherType == EtherTypeArp) ParseArp(payload, result);
         else if (etherType == EtherTypeIPv4 && IsGroupAddress(dstMac)) ParseIPv4Source(frame[6..12], payload, result);
 

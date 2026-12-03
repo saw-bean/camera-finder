@@ -16,6 +16,8 @@ public sealed class OuiDatabase
     private static readonly Dictionary<string, string> FriendlyNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["001885"] = "Avigilon (Motorola Solutions)",
+        // Kantech's KT-400 manual: "MAC Address: 00:50:F9:..." (block registered to Sensormatic, Tyco's security arm).
+        ["0050F9"] = "Kantech (Tyco / Sensormatic)",
     };
 
     private static readonly Lazy<OuiDatabase> _default = new(LoadEmbedded);
