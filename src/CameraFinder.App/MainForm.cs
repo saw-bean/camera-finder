@@ -1097,7 +1097,7 @@ internal sealed class MainForm : Form, IShell
         await Task.Delay(2000); // let it finish starting its services
         await ReconnectAsync(d);
         AppendLog(d.WebUrl != null
-            ? $"{c.Mac} is now at {d.Ip}: double-click it for its window, where "Open web page" opens {d.WebUrl}. Set its permanent address there (or in the maker's software) before you leave."
+            ? $"{c.Mac} is now at {d.Ip}: double-click it for its window, where Open web page opens {d.WebUrl}. Set its permanent address there (or in the maker's software) before you leave."
             : $"{c.Mac} is now at {d.Ip}, but has no web page on the usual ports. Use the maker's software (e.g. Kantech's KT-Finder or EntraPass) to configure it.");
     }
 
