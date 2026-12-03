@@ -161,20 +161,54 @@ public sealed class FfprobeStreamProber : IStreamProber
 /// <summary>Usual RTSP addresses by brand, for cameras that do not report one over ONVIF.</summary>
 public static class RtspPaths
 {
-    public static string? Guess(string ip, string? vendor, string? description, int port = 554)
+    // Main-stream paths per maker, most likely first. Hanwha numbers its profiles per model (profile1..6, /0/ on
+    // multi-channel units), so one guess is not enough there.
+    private static readonly (string[] Keys, string[] Paths)[] Brands =
+    {
+        (new[] { "hikvision", "hilook", "ds-2", "ezviz" }, new[] { "/Streaming/Channels/101", "/Streaming/Channels/1", "/h264/ch1/main/av_stream", "/ISAPI/Streaming/channels/101" }),
+        (new[] { "dahua", "lorex", "amcrest", "ipc-", "imou" }, new[] { "/cam/realmonitor?channel=1&subtype=0", "/live" }),
+        (new[] { "axis" }, new[] { "/axis-media/media.amp", "/axis-media/media.amp?videocodec=h264", "/mpeg4/media.amp" }),
+        (new[] { "hanwha", "samsung", "wisenet" }, new[] { "/profile2/media.smp", "/profile1/media.smp", "/profile3/media.smp", "/profile4/media.smp",
+            "/profile5/media.smp", "/profile6/media.smp", "/0/profile2/media.smp", "/0/profile1/media.smp" }),
+        (new[] { "bosch" }, new[] { "/?inst=1", "/rtsp_tunnel", "/video?inst=1" }),
+        (new[] { "panasonic", "i-pro", "wv-" }, new[] { "/MediaInput/h264", "/MediaInput/h264/stream_1", "/Src/MediaInput/h264/stream_1" }),
+        (new[] { "vivotek" }, new[] { "/live.sdp", "/live1s1.sdp" }),
+        (new[] { "uniview", "unv" }, new[] { "/media/video1", "/unicast/c1/s0/live" }),
+        (new[] { "avigilon" }, new[] { "/defaultPrimary?streamType=u", "/defaultPrimary0?streamType=u" }),
+        (new[] { "reolink" }, new[] { "/h264Preview_01_main", "/Preview_01_main" }),
+        (new[] { "sony" }, new[] { "/media/video1" }),
+        (new[] { "pelco" }, new[] { "/stream1" }),
+        (new[] { "arecont" }, new[] { "/h264.sdp" }),
+        (new[] { "mobotix" }, new[] { "/mobotix.h264" }),
+        (new[] { "tp-link", "tapo", "vigi" }, new[] { "/stream1" }),
+    };
+
+    // Common on many makes and on unbranded (OEM) cameras.
+    private static readonly string[] Generic =
+    {
+        "/stream1", "/live", "/h264", "/video1", "/11", "/1", "/live/ch00_0", "/onvif1", "/ch01.264", "/live/main", "/main", "/",
+    };
+
+    /// <summary>The first (most likely) address for the brand, or null when the brand is not known.</summary>
+    public static string? Guess(string ip, string? vendor, string? description, int port = 554) =>
+        BrandPaths(vendor, description).FirstOrDefault() is { } path ? $"rtsp://{ip}:{port}{path}" : null;
+
+    /// <summary>
+    /// Every address worth asking about, in order: this brand's, then the other brands' first choices, then common
+    /// ones. Duplicates removed.
+    /// </summary>
+    public static List<string> Candidates(string ip, string? vendor, string? description, int port = 554)
+    {
+        var paths = BrandPaths(vendor, description)
+            .Concat(Brands.SelectMany(b => b.Paths.Take(2)))
+            .Concat(Generic)
+            .Distinct(StringComparer.Ordinal);
+        return paths.Select(p => $"rtsp://{ip}:{port}{p}").ToList();
+    }
+
+    private static IEnumerable<string> BrandPaths(string? vendor, string? description)
     {
         string v = ((vendor ?? "") + " " + (description ?? "")).ToLowerInvariant();
-        string path =
-            v.Contains("hikvision") || v.Contains("hilook") || v.Contains("ds-2") ? "/Streaming/Channels/101"
-            : v.Contains("dahua") || v.Contains("lorex") || v.Contains("amcrest") || v.Contains("ipc-") ? "/cam/realmonitor?channel=1&subtype=0"
-            : v.Contains("axis") ? "/axis-media/media.amp"
-            : v.Contains("hanwha") || v.Contains("samsung") || v.Contains("wisenet") ? "/profile2/media.smp"
-            : v.Contains("bosch") ? "/?inst=1"
-            : v.Contains("panasonic") || v.Contains("i-pro") || v.Contains("wv-") ? "/MediaInput/h264"
-            : v.Contains("vivotek") ? "/live.sdp"
-            : v.Contains("uniview") ? "/media/video1"
-            : v.Contains("avigilon") ? "/defaultPrimary?streamType=u"
-            : "";
-        return path.Length == 0 ? null : $"rtsp://{ip}:{port}{path}";
+        return Brands.Where(b => b.Keys.Any(v.Contains)).SelectMany(b => b.Paths);
     }
 }
