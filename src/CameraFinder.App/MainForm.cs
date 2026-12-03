@@ -763,9 +763,9 @@ internal sealed class MainForm : Form, IShell
         }
         var w = new DeviceWindow(d, tools, scanning: _stop.Enabled, this);
         // Web page, ping and trace work on the selected row: select the window's device first.
-        w.OpenWebPage += dev => { SelectRow(dev); _ = OpenSelectedAsync(); };
-        w.PingRequested += (dev, _) => { SelectRow(dev); _ = PingSelectedAsync(); };
-        w.TraceRequested += (dev, _) => { SelectRow(dev); _ = TraceSelectedAsync(); };
+        w.OpenWebPage += async dev => { SelectRow(dev); await OpenSelectedAsync(); };
+        w.PingRequested += async (dev, _) => { SelectRow(dev); await PingSelectedAsync(); };
+        w.TraceRequested += async (dev, _) => { SelectRow(dev); await TraceSelectedAsync(); };
         w.FormClosed += (_, _) => { _windows.Remove(d); if (!IsDisposed) UpdateButtons(); };
         _windows[d] = w;
         UpdateButtons();
