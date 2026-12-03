@@ -49,6 +49,8 @@ internal sealed class DevicePanel : Panel
 
     // Stream addresses typed in by hand, per device IP (cameras with ONVIF off, phones, encoders...).
     private static readonly Dictionary<string, string> CustomUrls = new();
+    /// <summary>Stream addresses found automatically (asked the camera), per device, for this session.</summary>
+    private static readonly Dictionary<string, string> FoundUrls = new();
 
     // Logins a camera refused this session, per service (ONVIF and video keep separate users on many cameras): never
     // retried automatically on that service, so clicking through cameras cannot lock accounts.
@@ -83,19 +85,25 @@ internal sealed class DevicePanel : Panel
     private readonly Label _snmpNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 2, 0, 2) };
     private readonly TextBox _community = new() { Width = 160, PlaceholderText = "SNMP community", Margin = new Padding(0, 4, 3, 3) };
     private readonly FluentButton _useCommunity = new() { Text = "Use", Primary = true, MinimumSize = new Size(60, 32) };
-    private readonly Label _videoTitle = Heading("Video check (ffmpeg)");
     private readonly Label _delayTitle = Heading("Live view delay");
     private readonly Label _delay = new() { AutoSize = true, MaximumSize = new Size(400, 0), Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _flash = new() { Text = "Measure camera delay (flash test)…", MinimumSize = new Size(120, 32), Enabled = false };
     private readonly Label _diagTitle = Heading("Diagnosis");
-    private readonly Label _bwTitle = new() { Text = "Video stream bandwidth (RTSP)", AutoSize = true, Margin = new Padding(0, 10, 8, 2) };
+    private readonly Label _bwTitle = new() { Text = "Video stream", AutoSize = true, Margin = new Padding(0, 10, 8, 2) };
+    // One status line for the whole video section: finding the address, connecting, playing, needs login, not found.
+    private readonly Label _videoStatus = new() { AutoSize = true, MaximumSize = new Size(400, 0), Margin = new Padding(0, 2, 0, 2) };
+    // The address in use and where it came from, with a small link to change it.
+    private readonly Label _urlText = new() { AutoSize = true, MaximumSize = new Size(330, 0), Tag = "secondary", Margin = new Padding(0, 0, 6, 0) };
+    private readonly LinkLabel _changeUrl = new() { Text = "Change", AutoSize = true, Margin = new Padding(0, 0, 0, 0) };
+    private readonly FlowLayoutPanel _urlLine = new() { AutoSize = true, WrapContents = true, Visible = false, Margin = new Padding(0, 0, 0, 4) };
+    private readonly FluentButton _findUrl = new() { Text = "Find automatically", MinimumSize = new Size(120, 32) };
     private readonly ComboBox _streams = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(0, 0, 0, 0) };
     private readonly Label _kbps = new() { AutoSize = true, Text = "-", Margin = new Padding(0, 4, 0, 0) };
     private readonly Label _bwDetails = new() { AutoSize = true, MaximumSize = new Size(400, 0), Tag = "secondary", Margin = new Padding(0, 0, 0, 4) };
     private readonly Sparkline _graph = new() { Height = 70, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 6) };
     private readonly FlowLayoutPanel _urlRow = new() { AutoSize = true, WrapContents = true, Visible = false, FlowDirection = FlowDirection.TopDown, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _urlNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 4, 0, 2) };
-    private readonly TextBox _url = new() { Width = 290, PlaceholderText = "rtsp://address:554/path", Margin = new Padding(0, 4, 3, 3) };
+    private readonly ComboBox _url = new() { Width = 300, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 4, 3, 3) };
     private readonly FluentButton _useUrl = new() { Text = "Use", Primary = true, MinimumSize = new Size(60, 32) };
     private readonly Label _video = new() { AutoSize = true, MaximumSize = new Size(400, 0), Margin = new Padding(0, 2, 0, 8) };
 
@@ -123,6 +131,9 @@ internal sealed class DevicePanel : Panel
     private int _view;
     private bool _waitingForScan;
     private bool _fillingStreams;
+    private bool _searched;            // the automatic stream search has run for this check
+    private string? _videoCheckUrl;    // the address ffmpeg was started on
+    private string? _liveError;         // what the live stream said, so the ffmpeg line does not repeat it
     private readonly System.Windows.Forms.Timer _debounce = new() { Interval = 350 };
 
     public DevicePanel()
@@ -143,7 +154,8 @@ internal sealed class DevicePanel : Panel
         _loginRow.Controls.AddRange(new Control[] { _loginNote, loginFields });
         var bwHeader = Flow(_bwTitle, _streams);
         _snmpRow.Controls.AddRange(new Control[] { _snmpNote, Flow(_community, _useCommunity) });
-        _urlRow.Controls.AddRange(new Control[] { _urlNote, Flow(_url, _useUrl) });
+        _urlRow.Controls.AddRange(new Control[] { _urlNote, Flow(_url, _useUrl, _findUrl) });
+        _urlLine.Controls.AddRange(new Control[] { _urlText, _changeUrl });
         var views = Flow(_showDiagnosis, _showEvents, _showRaw);
 
         var rows = new Control[]
@@ -151,8 +163,7 @@ internal sealed class DevicePanel : Panel
             titleRow, _subtitle, _state, buttons, _reachRow, _loginRow,
             _pathTitle, _path,
             _portTitle, _portKbps, _port, _snmpRow, _portGraph,
-            bwHeader, _kbps, _bwDetails, _urlRow, _graph,
-            _videoTitle, _video,
+            bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video,
             _delayTitle, _delay, _flash,
             _diagTitle, views, _output,
         };
@@ -173,6 +184,7 @@ internal sealed class DevicePanel : Panel
         var tips = new ToolTip { AutoPopDelay = 15000 };
         tips.SetToolTip(_kbps, "Bandwidth the camera's video stream uses right now, measured on the wire every second.");
         tips.SetToolTip(_streams, "Which of the camera's streams to measure (the NVR usually records the main stream).");
+        tips.SetToolTip(_findUrl, "Ask the camera about the usual stream addresses for its brand (and common ones) and use the first that has video.");
         tips.SetToolTip(_trace, "Path to the device hop by hop, like mtr.");
         tips.SetToolTip(_again, "Run all checks again.");
 
@@ -203,6 +215,15 @@ internal sealed class DevicePanel : Panel
             CustomUrls[_device.Ip.ToString()] = u;
             Start();
         };
+        _findUrl.Click += (_, _) =>
+        {
+            if (_device == null) return;
+            CustomUrls.Remove(_device.Ip.ToString());
+            FoundUrls.Remove(DeviceId(_device));
+            _url.Text = "";
+            Start();
+        };
+        _changeUrl.LinkClicked += (_, _) => AskUrl("Stream address to use (pick a usual one for this brand, or type it):");
         _flash.Click += (_, _) => RunFlashTest();
         _useCommunity.Click += (_, _) =>
         {
@@ -236,7 +257,7 @@ internal sealed class DevicePanel : Panel
     public void ApplyTheme()
     {
         _title.Font = Theme.Subtitle;
-        foreach (var h in new[] { _bwTitle, _pathTitle, _portTitle, _videoTitle, _delayTitle, _diagTitle }) h.Font = Theme.BodyStrong;
+        foreach (var h in new[] { _bwTitle, _pathTitle, _portTitle, _delayTitle, _diagTitle }) h.Font = Theme.BodyStrong;
         _portKbps.Font = new Font(Theme.Subtitle.FontFamily, 14F, FontStyle.Bold);
         _portGraph.BackColor = Theme.Card;
         _path.Font = Theme.Body;
@@ -335,8 +356,16 @@ internal sealed class DevicePanel : Panel
         lock (_portHistory) _portHistory.Clear();
         _portReport = null;
         _kbps.Text = "-";
+        _kbps.Visible = false;
         _bwDetails.Text = "";
         _video.Text = "";
+        _videoStatus.Text = _device == null ? "" : "Waiting for the camera check…";
+        _videoStatus.ForeColor = Theme.TextSecondary;
+        _urlLine.Visible = false;
+        _graph.Visible = false;
+        _searched = false;
+        _videoCheckUrl = null;
+        _liveError = null;
         _delay.Text = _device == null ? "" : "Measured from the live stream once it plays.";
         _flash.Enabled = false;
         _graph.Data = Array.Empty<LiveSample>();
@@ -411,19 +440,20 @@ internal sealed class DevicePanel : Panel
 
             if (!camera)
             {
-                _kbps.Text = "-";
-                _video.Text = "Not a camera.";
-                AskUrl("Not a camera, so there is no video stream to measure (its total traffic is under Switch port). If it does stream video (an encoder, a phone app), enter its stream address:");
+                SetVideo("Not a camera, so there is no video to measure (its total traffic is under Switch port).", Theme.TextSecondary);
+                _urlText.Text = "Streams video anyway (an encoder)?";
+                _changeUrl.Text = "Enter its address";
+                _urlLine.Visible = true;
                 return;
             }
 
-            // 3. Live bandwidth and the ffmpeg check, side by side.
+            // 3. Live bandwidth and the ffmpeg check, side by side, once the stream address is known: from ONVIF,
+            //    typed in, or found by asking the camera (in the background).
+            _prober = check.StreamProber;
+            _proberMissing = check.StreamMissingReason;
+            _ffprobeSource = options.SourceIsTemporary ? reach.Source : null;
             FillStreams(_snapshot);
             StartLive();
-            if (check.StreamProber is { } ffprobe && (customUrl ?? HealthCheck.StreamUrl(_snapshot)) is { } url)
-                _ = RunFfprobeAsync(ffprobe, url, options.SourceIsTemporary ? reach.Source : null, ct);
-            else
-                _video.Text = "ffmpeg: " + (check.StreamMissingReason ?? "no stream address known.");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -520,23 +550,98 @@ internal sealed class DevicePanel : Panel
     /// <param name="source">The temporary address to connect from (ffprobe then goes through a local relay), or null.</param>
     private async Task RunFfprobeAsync(IStreamProber ffprobe, string url, IPAddress? source, CancellationToken ct)
     {
-        _video.Text = "ffmpeg: checking the stream…";
+        _video.Text = "Video check: watching the stream for a few seconds…";
         try
         {
             var report = await Task.Run(() => ffprobe.ProbeAsync(url, _videoLogin, TimeSpan.FromSeconds(6), ct, source), ct);
             if (ct.IsCancellationRequested || _snapshot == null) return;
-            _video.Text = "ffmpeg: " + (report.Opened
+            if (url != _videoCheckUrl) return; // another address is being checked now
+            _video.Text = "Video check: " + (report.Opened
                 ? $"{report.Codec?.ToUpperInvariant()} {report.Width}x{report.Height}, {report.MeasuredFps:0.#} fps received" +
                   (report.NominalFps is { } n ? $" (stream says {n:0.#})" : "") +
                   (report.KeyframeInterval is { } k ? $", key frame every {k:0.#} s" : "") +
                   (report.LongestGap is { } g && g > 0.5 ? $", longest pause {g:0.#} s" : "")
-                : "could not open the stream - " + report.Error);
+                : "could not open the stream" + (_liveError != null && report.Error != null && _liveError.Contains(report.Error.Split(':').Last().Trim()) ? " (same problem as above)." : " - " + report.Error));
             _snapshot.Stream = report;
             _streamFromLive = false;
             ShowResult(HealthCheck.Analyse(_snapshot));
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (!ct.IsCancellationRequested) _video.Text = "ffmpeg: " + ex.Message; }
+        catch (Exception ex) { if (!ct.IsCancellationRequested) _video.Text = "Video check: " + ex.Message; }
+    }
+
+    private IStreamProber? _prober;
+    private string? _proberMissing;
+    private IPAddress? _ffprobeSource;
+
+    /// <summary>Starts the ffmpeg check on <paramref name="url"/> (once per address).</summary>
+    private void StartVideoCheck(string url)
+    {
+        if (_cts is not { } parent || _videoCheckUrl == url) return;
+        _videoCheckUrl = url;
+        if (_prober is { } ffprobe) _ = RunFfprobeAsync(ffprobe, url, _ffprobeSource, parent.Token);
+        else _video.Text = "Video check: " + (_proberMissing ?? "ffmpeg is not available.");
+    }
+
+    private void SetVideo(string text, Color color)
+    {
+        _videoStatus.Text = text;
+        _videoStatus.ForeColor = color;
+    }
+
+    /// <summary>The stream address and where it came from, under the status line.</summary>
+    private void ShowUrl(string url, string origin)
+    {
+        _urlText.Text = $"{FfprobeStreamProber.Redact(url)}  ·  {origin}";
+        _changeUrl.Text = "Change";
+        _urlLine.Visible = true;
+    }
+
+    /// <summary>
+    /// Asks the camera which stream address it has (in the background): its brand's usual ones first, then common
+    /// ones. Used when ONVIF gave no address, or the one in use was not found. On success the live view starts on it.
+    /// </summary>
+    private async Task FindStreamAsync(string? failedUrl)
+    {
+        if (_device is not { } d || _tools is not { } tools || _snapshot is not { } snap || _cts is not { } parent || _searched) return;
+        _searched = true;
+        var ct = parent.Token;
+        var candidates = RtspPaths.Candidates(d.Ip.ToString(), d.Vendor, d.Description is { Length: > 0 } desc ? desc : snap.Onvif?.Model, HealthCheck.RtspPort(snap))
+            .Where(u => u != failedUrl).ToList();
+        var progress = new Progress<(int Done, int Total)>(p =>
+        {
+            if (!ct.IsCancellationRequested) SetVideo($"Looking for the video stream address… (asking the camera, {p.Done} of {p.Total})", Theme.TextSecondary);
+        });
+        _urlRow.Visible = false;
+        _urlLine.Visible = false;
+        StreamSearch r;
+        try { r = await Task.Run(() => new RtspStreamFinder(new RtspDescriber()).FindAsync(candidates, _videoLogin, _reach?.Source, progress, ct), ct); }
+        catch (OperationCanceledException) { return; }
+        if (ct.IsCancellationRequested || !ReferenceEquals(d, _device)) return;
+        switch (r.Stop)
+        {
+            case DescribeOutcome.Video:
+                FoundUrls[DeviceId(d)] = r.Url!;
+                tools.Log($"{d.Ip}: found the video stream at {FfprobeStreamProber.Redact(r.Url!)} (asked {r.Tried} address(es)).");
+                FillStreams(snap);
+                StartLive();
+                break;
+            case DescribeOutcome.LoginNeeded:
+                SetVideo(_videoLogin == null ? "The camera needs its login to show video." : $"The camera refused the login \"{_videoLogin.User}\" for video.", Amber);
+                if (_videoLogin != null) Logins.Refuse(DeviceId(d), LoginService.Video, _videoLogin);
+                AskLogin(_videoLogin == null
+                    ? "Enter the camera's user name and password to find and measure its video stream:"
+                    : $"The camera refused \"{_videoLogin.User}\". It will not be tried again automatically. Enter the right login:");
+                break;
+            case DescribeOutcome.Unreachable:
+                SetVideo($"No answer on the camera's RTSP port {HealthCheck.RtspPort(snap)} ({r.Detail}). RTSP may be off in the camera, or on another port.", Red);
+                AskUrl("If RTSP is on another port, enter the full address (rtsp://address:port/path):");
+                break;
+            default:
+                SetVideo($"Could not find the video stream address automatically (asked {r.Tried} usual addresses).", Amber);
+                AskUrl("Enter it from the camera's manual or web page (Network → RTSP), or pick one:");
+                break;
+        }
     }
 
     private void FillStreams(HealthSnapshot s)
@@ -551,8 +656,8 @@ internal sealed class DevicePanel : Panel
             _streams.Items.Clear();
             _streams.Items.Add(new StreamChoice(null, "Address typed in", null));
         }
-        if (_streams.Items.Count == 0 && HealthCheck.StreamUrl(s) != null)
-            _streams.Items.Add(new StreamChoice(null, "Main stream (usual address for this brand)", null));
+        if (_streams.Items.Count == 0 && FoundUrls.ContainsKey(DeviceId(_device!)))
+            _streams.Items.Add(new StreamChoice(null, "Main stream (found automatically)", null));
         if (_streams.Items.Count > 0) _streams.SelectedIndex = 0;
         _streams.Visible = _streams.Items.Count > 1;
         _fillingStreams = false;
@@ -574,14 +679,24 @@ internal sealed class DevicePanel : Panel
         StopLive();
         if (_device is not { } d || _tools is not { } tools || _snapshot is not { } snap || _cts is not { } parent) return;
         var choice = _streams.SelectedItem as StreamChoice;
-        string? url = CustomUrls.GetValueOrDefault(d.Ip.ToString()) ?? HealthCheck.StreamUrl(snap, choice?.Token);
+        string? typed = CustomUrls.GetValueOrDefault(d.Ip.ToString());
+        string? onvif = HealthCheck.OnvifStreamUrl(snap, choice?.Token);
+        string? found = FoundUrls.GetValueOrDefault(DeviceId(d));
+        string? url = typed ?? onvif ?? found;
         if (url == null)
         {
-            _kbps.Text = "-";
-            _bwDetails.Text = "";
-            AskUrl("No stream address: the camera did not report one over ONVIF and its brand is not known. Enter it (see the camera's manual or web page):");
+            // ONVIF gave no address (no login, ONVIF off, or not supported): ask the camera which one it has.
+            _ = FindStreamAsync(null);
             return;
         }
+        string origin = typed != null ? "typed in" : onvif != null ? "from the camera (ONVIF)" : "found automatically";
+        bool mayRetry = typed == null; // a typed address is the user's choice: never replaced behind their back
+        _kbps.Visible = false;
+        _graph.Visible = false;
+        _urlRow.Visible = false;
+        ShowUrl(url, origin);
+        SetVideo("Connecting to the video stream…", Theme.TextSecondary);
+        StartVideoCheck(url);
         _liveCts = CancellationTokenSource.CreateLinkedTokenSource(parent.Token);
         var ct = _liveCts.Token;
         var stats = _live = new LiveStats();
@@ -592,7 +707,7 @@ internal sealed class DevicePanel : Panel
         var source = _reach?.Source;
         _graph.Data = Array.Empty<LiveSample>();
         _kbps.Text = "…";
-        _bwDetails.Text = $"Connecting to {FfprobeStreamProber.Redact(url)}…";
+        _bwDetails.Text = "";
         double? configured = choice?.Profile?.BitrateKbps;
         double? nominalFps = choice?.Profile?.FrameRate;
         bool main = choice == null || ReferenceEquals(_streams.Items[0], choice);
@@ -604,7 +719,14 @@ internal sealed class DevicePanel : Panel
                 await tools.Live.RunAsync(url, login, source, stats, sample => Post(() =>
                 {
                     if (ct.IsCancellationRequested) return;
-                    if (!playing) { playing = true; VideoLoginWorked(device, tools, login, onvifLogin); }
+                    if (!playing)
+                    {
+                        playing = true;
+                        VideoLoginWorked(device, tools, login, onvifLogin);
+                        SetVideo("Playing - measured live, every second.", Green);
+                        _kbps.Visible = true;
+                        _graph.Visible = true;
+                    }
                     _graph.Data = stats.History;
                     _graph.Peak = configured;
                     _kbps.Text = LogNormalizer.Mbps(sample.Kbps);
@@ -641,9 +763,21 @@ internal sealed class DevicePanel : Panel
                 Post(() =>
                 {
                     if (ct.IsCancellationRequested) return;
-                    _kbps.Text = "-";
-                    _bwDetails.Text = "Live bandwidth: " + ex.Message;
-                    if (!ex.LoginRefused) AskUrl("Wrong stream address? Enter another one:");
+                    _kbps.Visible = false;
+                    _graph.Visible = false;
+                    _bwDetails.Text = "";
+                    _liveError = ex.Message;
+                    if (!ex.LoginRefused && mayRetry && !_searched)
+                    {
+                        // Wrong address (e.g. "404 Profile Not Found"): look for the right one behind the scenes.
+                        tools.Log($"{device.Ip}: the stream address {FfprobeStreamProber.Redact(url)} did not work ({ex.Message}); looking for the right one.");
+                        _ = FindStreamAsync(url);
+                        return;
+                    }
+                    SetVideo(ex.LoginRefused
+                        ? (login == null ? "The video stream needs the camera's login." : $"The camera refused the login \"{login.User}\" for video.")
+                        : $"The video stream did not open: {ex.Message}", ex.LoginRefused ? Amber : Red);
+                    if (!ex.LoginRefused) AskUrl(_searched ? "None of the usual addresses worked. Enter the camera's stream address:" : "Wrong stream address? Enter another one:");
                     if (ex.LoginRefused && _device != null && _tools != null)
                     {
                         if (login != null) Logins.Refuse(DeviceId(_device), LoginService.Video, login);
@@ -661,7 +795,7 @@ internal sealed class DevicePanel : Panel
             }
             catch (Exception ex)
             {
-                Post(() => { if (!ct.IsCancellationRequested) { _kbps.Text = "-"; _bwDetails.Text = "Live bandwidth: " + ex.Message; } });
+                Post(() => { if (!ct.IsCancellationRequested) { _kbps.Visible = false; _graph.Visible = false; SetVideo("The video stream stopped: " + ex.Message, Red); } });
             }
         }, ct);
     }
@@ -762,8 +896,18 @@ internal sealed class DevicePanel : Panel
     private void AskUrl(string note)
     {
         _urlNote.Text = note;
-        if (_device != null && _url.Text.Length == 0) _url.Text = CustomUrls.GetValueOrDefault(_device.Ip.ToString()) ?? $"rtsp://{_device.Ip}:554/";
+        if (_device is { } d)
+        {
+            int port = _snapshot != null ? HealthCheck.RtspPort(_snapshot) : 554;
+            string current = _url.Text;
+            _url.Items.Clear();
+            foreach (var c in RtspPaths.Candidates(d.Ip.ToString(), d.Vendor, d.Description, port).Take(15)) _url.Items.Add(c);
+            _url.Text = current.Length > 0 ? current
+                : CustomUrls.GetValueOrDefault(d.Ip.ToString()) ?? FoundUrls.GetValueOrDefault(DeviceId(d))
+                  ?? (_url.Items.Count > 0 ? (string)_url.Items[0]! : $"rtsp://{d.Ip}:{port}/");
+        }
         _urlRow.Visible = true;
+        _urlLine.Visible = false;
     }
 
     private void AskLogin(string note)

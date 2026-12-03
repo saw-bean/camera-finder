@@ -59,6 +59,13 @@ public sealed class HealthCheck
         return url == null ? null : Repoint(url, s.Ip);
     }
 
+    /// <summary>The address ONVIF reported (for that profile, else the main one), re-pointed; null without ONVIF. No guessing.</summary>
+    public static string? OnvifStreamUrl(HealthSnapshot s, string? profileToken = null)
+    {
+        string? url = (profileToken != null ? s.Onvif?.StreamUris.GetValueOrDefault(profileToken) : null) ?? s.Onvif?.StreamUri;
+        return url == null ? null : Repoint(url, s.Ip);
+    }
+
     /// <summary>The camera's RTSP port as it reported it over ONVIF, else 554.</summary>
     public static int RtspPort(HealthSnapshot s) =>
         s.Onvif?.Protocols.TryGetValue("RTSP", out var r) == true && r.Port is > 0 and < 65536 ? r.Port.Value : 554;
