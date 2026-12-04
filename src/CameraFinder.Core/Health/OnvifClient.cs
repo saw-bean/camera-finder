@@ -108,9 +108,11 @@ public sealed class OnvifClient : IOnvifClient
     // ---- HTTP / SOAP
 
     /// <param name="IsOnvif">The reply was a SOAP envelope (even a fault) or an HTTP login challenge: something speaks ONVIF here.</param>
-    private sealed record SoapResult(XDocument? Doc, HttpStatusCode? Status, bool AuthFailed, bool IsOnvif);
+    /// <param name="Fault">The camera's own reason when it answered with a SOAP fault ("Invalid IPv4 address").</param>
+    /// <param name="NoReply">Nothing came back (timeout, connection dropped).</param>
+    internal sealed record SoapResult(XDocument? Doc, HttpStatusCode? Status, bool AuthFailed, bool IsOnvif, string? Fault = null, bool NoReply = false);
 
-    private static HttpClient CreateHttp(Credentials? login, IPAddress? source)
+    internal static HttpClient CreateHttp(Credentials? login, IPAddress? source)
     {
         var handler = new SocketsHttpHandler
         {
@@ -138,7 +140,7 @@ public sealed class OnvifClient : IOnvifClient
         return new HttpClient(handler) { Timeout = RequestTimeout };
     }
 
-    private static async Task<SoapResult> CallAsync(HttpClient http, string url, string body, Credentials? login, TimeSpan clock, CancellationToken ct)
+    internal static async Task<SoapResult> CallAsync(HttpClient http, string url, string body, Credentials? login, TimeSpan clock, CancellationToken ct)
     {
         string envelope = Envelope(body, login, DateTime.UtcNow + clock);
         try
@@ -152,10 +154,11 @@ public sealed class OnvifClient : IOnvifClient
             bool fault = soap && doc!.Descendants().Any(e => e.Name.LocalName == "Fault");
             bool challenge = resp.StatusCode == HttpStatusCode.Unauthorized && resp.Headers.WwwAuthenticate.Count > 0;
             bool auth = challenge || resp.StatusCode == HttpStatusCode.Forbidden && soap || (fault && IsAuthFault(doc!));
-            return new SoapResult(!soap || fault || !resp.IsSuccessStatusCode ? null : doc, resp.StatusCode, auth, soap || challenge);
+            string? reason = fault ? FaultReason(doc!) : null;
+            return new SoapResult(!soap || fault || !resp.IsSuccessStatusCode ? null : doc, resp.StatusCode, auth, soap || challenge, reason);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SoapResult(null, null, false, false); } // timeout
-        catch (HttpRequestException) { return new SoapResult(null, null, false, false); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SoapResult(null, null, false, false, null, true); } // timeout
+        catch (HttpRequestException) { return new SoapResult(null, null, false, false, null, true); }
     }
 
     private static async Task<byte[]> ReadLimitedAsync(HttpContent content, CancellationToken ct)
@@ -201,9 +204,19 @@ public sealed class OnvifClient : IOnvifClient
         return Convert.ToBase64String(SHA1.HashData(data));
     }
 
-    private static string Device(string op) => $"<tds:{op} xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>";
+    /// <summary>The fault's text ("Invalid argument: the address is in use"), else its sub-code ("ter:InvalidIPv4Address").</summary>
+    public static string? FaultReason(XDocument doc)
+    {
+        var fault = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Fault");
+        if (fault == null) return null;
+        string? text = fault.Descendants().FirstOrDefault(e => e.Name.LocalName == "Text")?.Value.Trim();
+        if (!string.IsNullOrEmpty(text)) return text;
+        return fault.Descendants().Where(e => e.Name.LocalName == "Value").Select(e => e.Value.Trim()).LastOrDefault();
+    }
 
-    private static string SecurityElement(string s) => System.Security.SecurityElement.Escape(s) ?? "";
+    internal static string Device(string op) => $"<tds:{op} xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>";
+
+    internal static string SecurityElement(string s) => System.Security.SecurityElement.Escape(s) ?? "";
 
     // ---- parsing (public for tests)
 
@@ -336,10 +349,10 @@ public sealed class OnvifClient : IOnvifClient
             .Select(p => (Child(p, "Name")?.Value.Trim() ?? "", Bool(Child(p, "Enabled")) ?? true, OptNum(p, "Port")))
             .Where(p => p.Item1.Length > 0);
 
-    private static bool? Bool(XElement? e) => e?.Value.Trim().ToLowerInvariant() switch { "true" or "1" => true, "false" or "0" => false, _ => null };
+    internal static bool? Bool(XElement? e) => e?.Value.Trim().ToLowerInvariant() switch { "true" or "1" => true, "false" or "0" => false, _ => null };
 
-    private static XElement? Child(XElement? e, string local) => e?.Elements().FirstOrDefault(c => c.Name.LocalName == local);
-    private static string? Text(XDocument d, string local) =>
+    internal static XElement? Child(XElement? e, string local) => e?.Elements().FirstOrDefault(c => c.Name.LocalName == local);
+    internal static string? Text(XDocument d, string local) =>
         d.Descendants().FirstOrDefault(e => e.Name.LocalName == local)?.Value.Trim() is { Length: > 0 } v ? v : null;
     private static int Num(XElement e, string local) => int.Parse(Child(e, local)?.Value.Trim() ?? "x", CultureInfo.InvariantCulture);
     private static int? OptNum(XElement? e, string local) =>

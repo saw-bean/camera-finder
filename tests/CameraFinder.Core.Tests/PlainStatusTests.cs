@@ -74,3 +74,37 @@ static partial class Tests
         Assert.Equal("4 MP", PlainStatus.SizeName(2688, 1520), "4 MP");
     }
 }
+
+static partial class Tests
+{
+    public static void TestPlainStatusSaysWhatTheDeviceIs()
+    {
+        var finding = PlainStatus.Build(new PlainStatusInput { Scanning = true, IsCamera = false });
+        Assert.Equal("Finding out what this device is…", finding.Headline, "unknown while scanning");
+
+        var sw = PlainStatus.Build(new PlainStatusInput
+        {
+            IsCamera = false, Category = CameraFinder.Core.Model.DeviceCategory.Switch, Confidence = CameraFinder.Core.Model.Confidence.High,
+            Vendor = "Cisco", Evidence = new[] { "Answers SNMP as a switch" },
+            Result = Result(Ping(10, 10)),
+        });
+        Assert.Equal("A network switch (Cisco). Answers SNMP as a switch.", sw.Items[0].Text, "switch named with the reason");
+        Assert.True(sw.Headline.StartsWith("The switch is online"), sw.Headline);
+        Assert.True(!sw.Items.Any(x => x.Area is "Video" or "Login"), "no camera lines for a switch");
+
+        var maybe = PlainStatus.Build(new PlainStatusInput
+        {
+            IsCamera = false, Category = CameraFinder.Core.Model.DeviceCategory.Computer, Confidence = CameraFinder.Core.Model.Confidence.Low,
+            Result = Result(Ping(10, 10)),
+        });
+        Assert.True(maybe.Items[0].Text.StartsWith("Probably a computer"), maybe.Items[0].Text);
+
+        var onvif = new OnvifReport { Answered = true };
+        var cam = PlainStatus.Build(new PlainStatusInput
+        {
+            Category = CameraFinder.Core.Model.DeviceCategory.Camera, Confidence = CameraFinder.Core.Model.Confidence.Low, Vendor = "Dahua",
+            Result = Result(Ping(10, 10), onvif),
+        });
+        Assert.True(cam.Items[0].Text.Contains("Confirmed") && cam.Items[0].Level == StatusLevel.Good, cam.Items[0].Text);
+    }
+}

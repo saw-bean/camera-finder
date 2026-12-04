@@ -99,6 +99,16 @@ internal static class UpdateChecker
                 throw new InvalidDataException("The downloaded update does not match its published SHA-256; it was discarded.");
             }
         }
+        // Once releases are signed, only an update from the same publisher is installed.
+        if (Environment.ProcessPath is { } me)
+        {
+            var (ok, why) = Authenticode.SamePublisher(me, path);
+            if (!ok)
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+                throw new InvalidDataException("The downloaded update was not installed: " + why + ".");
+            }
+        }
         return path;
     }
 

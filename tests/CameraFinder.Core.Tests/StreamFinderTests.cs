@@ -120,3 +120,27 @@ static partial class Tests
         Assert.Equal(DescribeOutcome.Unreachable, closed.Item1, "nothing listening");
     }
 }
+
+static partial class Tests
+{
+    // ---------- Live view: JPEG pictures out of ffmpeg's pipe ----------
+
+    public static void TestJpegSplitterCutsPicturesAcrossReads()
+    {
+        byte[] Pic(byte fill) => new byte[] { 0xFF, 0xD8, 0x01, fill, 0xFF, 0x00, fill, 0xFF, 0xD9 };
+        var stream = Pic(1).Concat(Pic(2)).Concat(Pic(3)).ToArray();
+        var s = new CameraFinder.Core.Health.JpegSplitter();
+        var got = new List<byte[]>();
+        // Feed it in awkward pieces, splitting markers in half.
+        foreach (var chunk in stream.Chunk(4)) got.AddRange(s.Push(chunk));
+        Assert.Equal(3, got.Count, "three pictures");
+        Assert.True(got[1].SequenceEqual(Pic(2)), "second picture intact");
+        // Junk before a picture is skipped.
+        got = s.Push(new byte[] { 0x00, 0x12 }.Concat(Pic(9)).ToArray());
+        Assert.Equal(1, got.Count, "after junk");
+        Assert.Equal("The camera needs its login to show video.",
+            CameraFinder.Core.Health.FfmpegLivePreview.Reason("[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized", null), "401 in words");
+        var args = CameraFinder.Core.Health.FfmpegLivePreview.Arguments("rtsp://10.0.0.5/live", 8, 960);
+        Assert.True(args.Contains("image2pipe") && args.Contains("rtsp://10.0.0.5/live"), "ffmpeg arguments");
+    }
+}

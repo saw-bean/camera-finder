@@ -424,6 +424,30 @@ public sealed class ScanEngine
         return d;
     }
 
+    /// <summary>
+    /// A device that Camera Finder moved to another address (ONVIF): it leaves the old address and appears at the new
+    /// one with what was known about it (maker, model, type), so it can be checked there.
+    /// </summary>
+    public Device MoveDevice(Device old, IPAddress newIp)
+    {
+        _devices.TryRemove(old.Ip, out _);
+        var d = _devices.GetOrAdd(newIp, i => new Device(i));
+        lock (old) lock (d)
+        {
+            d.Mac ??= old.Mac;
+            d.Vendor ??= old.Vendor;
+            d.Model ??= old.Model;
+            d.Name ??= old.Name;
+            d.Hostname ??= old.Hostname;
+            d.Sources |= old.Sources;
+            d.CameraProtocol |= old.CameraProtocol;
+            if (d.Category == DeviceCategory.Unknown) { d.Category = old.Category; d.Confidence = old.Confidence; d.Evidence.AddRange(old.Evidence); }
+            d.LastSeen = DateTime.Now;
+        }
+        DeviceChanged?.Invoke(d);
+        return d;
+    }
+
     /// <summary>DHCP servers that answered on the cable during the scan.</summary>
     public IReadOnlyCollection<IPAddress> DhcpServers => _dhcpServers.Keys.ToList();
 
