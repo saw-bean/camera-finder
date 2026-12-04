@@ -70,6 +70,43 @@ Click a device in the list and the panel on the right checks it automatically.
 
 Double-click a device to open its web page.
 
+### Fix a camera's clock
+
+When a camera's clock is off by a minute or more, a **Fix clock** button appears next to **Log in**. It's also under
+**More → Set the camera's clock…** and in the right-click menu. You can:
+
+- **Set it to this laptop's time now.** Quick, but it can drift again.
+- **Keep it right with a time server (NTP).** Enter the recorder's address (most recorders are time servers) or the
+  site's time server. The camera must be able to reach it.
+
+To set every camera at once: right-click → **Set the clocks of several cameras…**, tick the cameras and press
+**Set clocks**.
+
+### Change a camera's IP address
+
+**More → Change IP address…** (or right-click → **Change IP address…**). Enter the new address, mask and gateway, or
+choose DHCP. It uses the camera's login and ONVIF, so it works for any brand that supports ONVIF, without the maker's
+own tool. The camera moves straight away; some restart (about a minute). Camera Finder then finds it at the new
+address, adding a temporary address on the laptop if the new one is in another range.
+
+**Several cameras at once:** right-click → **Change the IP addresses of several cameras…**. Enter the first address
+(e.g. `192.168.1.101`), mask and gateway, and press **Fill in**. Addresses already in use and the gateway are skipped.
+Double-click a new address to change it by hand. For cameras with no saved login, the login in the dialog is used.
+The result of each camera shows in the list, and cameras that failed stay ticked so you can fix their login and try
+again.
+
+### Recorders (NVR/DVR): channels and recording
+
+For a recorder, the **Channels** tab lists every channel:
+
+- **Camera video**: ✓ when a camera on that channel is sending video, ✕ when there is no camera or it is offline.
+- **Recording**: ✓ when it's recording (or recorded in the last few minutes), ✕ with the last time it recorded.
+
+Channels with a camera that is **not being recorded** are red, and the Overview says which ones to check, for
+example: "16 channels: 15 with a camera sending video, 14 recording. Not recording: 5 (Door)." The recorder needs ONVIF
+turned on, and its login. Recording status needs ONVIF Profile G, which most current NVRs support. If it isn't shared,
+the tab says so.
+
 ## Devices with no IP address (found by MAC only)
 
 Some devices - Kantech KT-400 and KT-1 door controllers are the classic case - come in "DHCP" mode: they wait for a

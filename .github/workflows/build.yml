@@ -52,7 +52,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      # Optional: base64 of a code-signing .pfx and its password, as repository secrets. Without them the build is unsigned.
+      # Optional code signing, either way (docs/RELEASE.md). Without either the build is unsigned.
+      # a) Azure Artifact Signing: repository variables ARTIFACT_SIGNING_ENDPOINT / _ACCOUNT / _PROFILE and
+      #    secrets AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET.
+      ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+      # b) A .pfx certificate: secrets SIGNING_CERT_BASE64 and SIGNING_CERT_PASSWORD.
       SIGNING_CERT: ${{ secrets.SIGNING_CERT_BASE64 }}
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +134,21 @@ jobs:
           if ((Get-Service CameraFinderNetwork).Status -ne 'Stopped') { throw "service did not stop" }
           sc.exe delete CameraFinderNetwork | Out-Host
 
+      - name: Sign the exe with Azure Artifact Signing (only when configured)
+        if: env.ARTIFACT_SIGNING_ACCOUNT != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\publish\CameraFinder.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
       - name: Sign the exe (only when a code-signing certificate is configured)
         if: env.SIGNING_CERT != ''
         shell: pwsh
@@ -172,6 +191,22 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
           & $iscc /DAppVersion=${{ steps.ver.outputs.version }} /DSourceDir=..\publish installer\CameraFinder.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sign the installer with Azure Artifact Signing (only when configured)
+        if: env.ARTIFACT_SIGNING_ACCOUNT != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
 
       - name: Sign the installer (only when a code-signing certificate is configured)
         if: env.SIGNING_CERT != ''

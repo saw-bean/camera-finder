@@ -333,6 +333,12 @@ internal sealed class MainForm : Form, IShell
             Item("Diagnose", d => { ShowPage(_diagnostics); _diagnostics.Diagnose(d.Ip); return Task.CompletedTask; }),
             Item("Forget device", d => { ForgetDevice(d); return Task.CompletedTask; }),
         });
+        // Cameras over ONVIF: this one (through the device panel, which has its login), or several at once.
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(Item("Change IP address…", _ => { _panel.ChangeAddress(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
+        _menu.Items.Add(Item("Set the camera's clock…", _ => { _panel.SetClock(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
+        _menu.Items.Add(new ToolStripMenuItem("Change the IP addresses of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: false)));
+        _menu.Items.Add(new ToolStripMenuItem("Set the clocks of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: true)));
         // Devices with no IP (heard only by MAC, asking for an address): their own two actions.
         var give = new ToolStripMenuItem("Give it an address (DHCP)…", null, async (_, _) => { if (SelectedWaiting() is { } c) await GiveAddressAsync(c); });
         var copyMac = new ToolStripMenuItem("Copy MAC address", null, (_, _) => { if (SelectedWaiting() is { } c) Ui.Copy(c.Mac); });
@@ -390,6 +396,7 @@ internal sealed class MainForm : Form, IShell
         _panel.OpenWebPage += async _ => await OpenSelectedAsync();
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
+        _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
         _speed.Click += (_, _) => new SpeedTestWindow(this).Show(this);
         _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
@@ -931,9 +938,12 @@ internal sealed class MainForm : Form, IShell
         AppendLog($"Forgot {d.Ip}.");
     }
 
-    private async Task ReconnectAsync(Device d)
+    private Task ReconnectAsync(Device d) => TryReconnectAsync(d);
+
+    /// <summary>Checks a device again (reaching it, with a temporary address if needed). True when it answered.</summary>
+    private async Task<bool> TryReconnectAsync(Device d)
     {
-        if (_web == null || _engine == null) { AppendLog("Run a scan first."); return; }
+        if (_web == null || _engine == null) { AppendLog("Run a scan first."); return false; }
         _status.Text = $"Checking {d.Ip} again…";
         var avoid = _engine.Devices.Select(x => x.Ip).ToHashSet();
         var r = await _web.EnsureReachableAsync(d.Ip, !_safeMode.Checked, avoid, CancellationToken.None);
@@ -948,6 +958,40 @@ internal sealed class MainForm : Form, IShell
         else AppendLog($"{d.Ip}: still not reachable ({r.Status}).");
         UpsertRow(d);
         _status.Text = "Ready";
+        return r.Status == WebPageStatus.Ready;
+    }
+
+    // ------------------------------------------------------------------ cameras moved to a new address (ONVIF)
+
+    /// <summary>A camera took a new address: move its row, then wait for it to come up there (it may restart) and check it.</summary>
+    private async Task DeviceMovedAsync(Device old, IPAddress ip, bool select)
+    {
+        if (_engine == null) return;
+        var d = _engine.MoveDevice(old, ip);
+        if (_rows.Remove(old.Ip.ToString(), out var item)) _list.Items.Remove(item);
+        UpsertRow(d);
+        if (select) SelectRow(d);
+        AppendLog($"{old.Ip} moved to {ip}. Waiting for it to answer there (a camera can take a minute to restart)…");
+        await Task.Delay(6000);
+        for (int i = 0; i < 8; i++)
+        {
+            if (await TryReconnectAsync(d)) { AppendLog($"{ip}: found at its new address."); if (select) UpdateButtons(); return; }
+            await Task.Delay(10000);
+        }
+        AppendLog($"{ip}: not answering at its new address yet. Run a scan in a minute, or check its cable and power.");
+    }
+
+    /// <summary>Several cameras: new addresses in order, or all clocks set to this laptop's time.</summary>
+    private async Task BatchCamerasAsync(bool clocks)
+    {
+        if (_engine == null || _panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
+        var cams = _engine.Devices.Where(d => d.Kind == DeviceKind.Camera && d.Category != DeviceCategory.Recorder).ToList();
+        if (cams.Count == 0) { AppendLog("No cameras found yet."); return; }
+        var targets = cams.Select(d => new CameraTarget(d, DevicePanel.PickLogin(d, tools, LoginService.Onvif), tools.SourceFor(d.Ip))).ToList();
+        var taken = _engine.Devices.Select(d => d.Ip).ToList();
+        var moved = CameraTools.Batch(this, targets, taken, clocks, AppendLog, (t, typed) => t.Login != null ? t : t with { Login = typed });
+        foreach (var (old, ip) in moved) await DeviceMovedAsync(old, ip, select: false);
+        UpdateButtons();
     }
 
     // ------------------------------------------------------------------ devices found by MAC only (no IP)

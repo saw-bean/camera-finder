@@ -49,6 +49,10 @@ public sealed class PlainStatusInput
     public IReadOnlyList<string> Evidence { get; init; } = Array.Empty<string>();
     /// <summary>The scan is still running, so what it is may still change.</summary>
     public bool Scanning { get; init; }
+    /// <summary>Recorders: the channel check (null while not done).</summary>
+    public RecorderReport? Recorder { get; init; }
+    /// <summary>Recorders: the channel check is running.</summary>
+    public bool RecorderChecking { get; init; }
 }
 
 /// <summary>
@@ -143,6 +147,17 @@ public static class PlainStatus
                     "Recordings will show the wrong time. Set the camera to get its time from the recorder or a time server (NTP)."));
             else if (onvif?.ClockOffset != null)
                 items.Add(new("Clock", StatusLevel.Good, "The camera's clock is right."));
+        }
+
+        // Recorders: their channels and recording
+        if (i.Category == DeviceCategory.Recorder)
+        {
+            if (i.Recorder is { } rec)
+            {
+                var (lvl, text, advice) = rec.Summary();
+                items.Add(new("Channels", lvl, text, advice));
+            }
+            else if (i.RecorderChecking) items.Add(new("Channels", StatusLevel.Checking, "Checking every channel and whether it records…"));
         }
 
         // Anything else the health check found
