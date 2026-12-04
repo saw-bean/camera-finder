@@ -32,6 +32,8 @@ internal sealed class DeviceTools
     public Action<string>? SaveCommunity { get; init; }
     /// <summary>Settings: also try the last login that worked on another camera of this site.</summary>
     public Func<bool> ReuseSiteLogin { get; init; } = () => false;
+    /// <summary>Saved name and notes of a device, for the Details tab.</summary>
+    public Func<Device, CameraFinder.Core.Data.DeviceProfile?>? Profile { get; init; }
     /// <summary>Settings: SNMP turned on (the switch-port lookup asks switches over SNMP only then).</summary>
     public Func<bool> SnmpEnabled { get; init; } = () => true;
 }
@@ -46,6 +48,8 @@ internal sealed class DevicePanel : Panel
     public event Action<Device>? OpenWebPage;
     public event Action<Device, IPAddress?>? PingRequested;
     public event Action<Device, IPAddress?>? TraceRequested;
+    /// <summary>"Open in window" (side panel only): show this device in its own window.</summary>
+    public event Action<Device>? PopOutRequested;
 
     // Stream addresses typed in by hand, per device IP (cameras with ONVIF off, phones, encoders...).
     private static readonly Dictionary<string, string> CustomUrls = new();
@@ -64,6 +68,24 @@ internal sealed class DevicePanel : Panel
     private readonly FluentButton _trace = new() { Text = "Trace", MinimumSize = new Size(60, 32) };
     private readonly FluentButton _copy = new() { Text = "Copy IP", MinimumSize = new Size(70, 32) };
     private readonly FluentButton _again = new() { Text = "↻", MinimumSize = new Size(36, 32) };
+    private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(64, 32) };
+    private readonly FluentButton _popOut = new() { Text = "Open in window", MinimumSize = new Size(110, 32) };
+
+    // Plain-language status: one coloured sentence with what to do, and a line per area (connection, login, video…).
+    private readonly StatusBanner _banner = new();
+    private readonly StatusList _statusList = new();
+    private readonly VideoState _vstate = new();
+    private readonly bool _full;          // in its own window: tabs (Overview, Video & network, Details, Diagnosis)
+    private string? _progress;            // what the check is doing now
+    private string? _checkError;          // the check itself failed
+    private string? _reachProblem;        // why the laptop cannot talk to it yet
+    private bool _checking;
+    private bool _isCamera;
+    private Device? _elsewhere;           // side panel: this device is open in its own window
+    private readonly TextBox _details = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, WordWrap = false };
+    private readonly FluentButton _copyDetails = new() { Text = "Copy details", MinimumSize = new Size(100, 30) };
+    private readonly List<(FluentButton Tab, Control Page)> _tabs = new();
+    private readonly Panel _line = new() { Dock = DockStyle.Top, Height = 1 };
 
     private readonly FlowLayoutPanel _reachRow = new() { AutoSize = true, WrapContents = true, Visible = false, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _reachNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 8, 6, 0) };
@@ -136,16 +158,12 @@ internal sealed class DevicePanel : Panel
     private string? _liveError;         // what the live stream said, so the ffmpeg line does not repeat it
     private readonly System.Windows.Forms.Timer _debounce = new() { Interval = 350 };
 
-    public DevicePanel()
+    /// <param name="full">In its own window: a header with the status and buttons, and tabs below. Otherwise one scrolling column (side panel).</param>
+    public DevicePanel(bool full = false)
     {
+        _full = full;
         Dock = DockStyle.Fill;
-        // On a small screen the panel scrolls instead of squeezing the diagnosis out of sight.
-        AutoScroll = true;
-        AutoScrollMinSize = new Size(0, 1280);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(14, 10, 14, 10) };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        var buttons = Flow(_open, _ping, _trace, _copy);
+        var buttons = full ? Flow(_open, _loginBtn, _ping, _trace, _copy) : Flow(_open, _loginBtn, _ping, _trace, _copy, _popOut);
         var titleRow = Flow(_title, _again);
         _again.Margin = new Padding(10, 0, 0, 0);
         _reachRow.Controls.AddRange(new Control[] { _reachNote, _join });
@@ -158,28 +176,51 @@ internal sealed class DevicePanel : Panel
         _urlLine.Controls.AddRange(new Control[] { _urlText, _changeUrl });
         var views = Flow(_showDiagnosis, _showEvents, _showRaw);
 
-        var rows = new Control[]
-        {
-            titleRow, _subtitle, _state, buttons, _reachRow, _loginRow,
-            _pathTitle, _path,
-            _portTitle, _portKbps, _port, _snmpRow, _portGraph,
-            bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video,
-            _delayTitle, _delay, _flash,
-            _diagTitle, views, _output,
-        };
-        layout.RowCount = rows.Length;
-        for (int i = 0; i < rows.Length; i++)
-        {
-            layout.RowStyles.Add(new RowStyle(i == rows.Length - 1 ? SizeType.Percent : SizeType.AutoSize, 100));
-            if (rows[i] is not Sparkline and not TextBox) rows[i].Anchor = AnchorStyles.Left | AnchorStyles.Top;
-            layout.Controls.Add(rows[i], 0, i);
-        }
-        _graph.Dock = DockStyle.Fill;
         _graph.MinimumSize = new Size(100, 70);
-        _portGraph.Dock = DockStyle.Fill;
         _portGraph.MinimumSize = new Size(100, 56);
-        _output.MinimumSize = new Size(100, 240);
-        Controls.Add(layout);
+        var header = new Control[] { titleRow, _subtitle, _banner, buttons, _reachRow, _loginRow };
+        var video = new Control[] { bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video, _delayTitle, _delay, _flash };
+        var network = new Control[] { _portTitle, _portKbps, _port, _snmpRow, _portGraph, _pathTitle, _path };
+        if (!full)
+        {
+            // Side panel: one column that scrolls on a small screen instead of squeezing the diagnosis out of sight.
+            AutoScroll = true;
+            AutoScrollMinSize = new Size(0, 1500);
+            _output.MinimumSize = new Size(100, 240);
+            Controls.Add(Stack(new Padding(14, 10, 14, 10), fillLast: true,
+                header.Concat(new Control[] { _statusList }).Concat(video).Concat(network).Concat(new Control[] { _diagTitle, views, _output }).ToArray()));
+        }
+        else
+        {
+            // Own window: header (name, plain-language status, buttons, login) fixed on top, tabs below.
+            var strip = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+            var pages = new Panel { Dock = DockStyle.Fill };
+            void Tab(string name, Control page)
+            {
+                var b = new FluentButton { Text = name, MinimumSize = new Size(110, 32), Margin = new Padding(0, 0, 4, 0) };
+                page.Dock = DockStyle.Fill;
+                page.Visible = false;
+                pages.Controls.Add(page);
+                strip.Controls.Add(b);
+                _tabs.Add((b, page));
+                b.Click += (_, _) => SelectTab(page);
+            }
+            var overviewNote = new Label { AutoSize = true, Tag = "secondary", MaximumSize = new Size(640, 0), Margin = new Padding(0, 6, 0, 0),
+                Text = "Checked automatically. Press ↻ to check again. The Video & network tab has the live numbers and graphs." };
+            Tab("Overview", Scroller(Stack(new Padding(14, 12, 14, 10), fillLast: false, _statusList, overviewNote)));
+            Tab("Video & network", Scroller(Stack(new Padding(14, 6, 14, 10), fillLast: false, video.Concat(network).ToArray())));
+            var detailsPage = Stack(new Padding(14, 10, 14, 10), fillLast: true, Flow(_copyDetails), _details);
+            Tab("Details", detailsPage);
+            _output.MinimumSize = new Size(100, 100);
+            Tab("Diagnosis", Stack(new Padding(14, 10, 14, 10), fillLast: true, views, _output));
+            var top = Stack(new Padding(16, 12, 16, 0), fillLast: false, header.Append(strip).ToArray());
+            top.AutoSize = true;
+            top.Dock = DockStyle.Top;
+            Controls.Add(pages);
+            Controls.Add(_line);
+            Controls.Add(top);
+            SelectTab(_tabs[0].Page);
+        }
 
         var tips = new ToolTip { AutoPopDelay = 15000 };
         tips.SetToolTip(_kbps, "Bandwidth the camera's video stream uses right now, measured on the wire every second.");
@@ -200,6 +241,15 @@ internal sealed class DevicePanel : Panel
             if (!IsDisposed) _copy.Text = "Copy IP";
         };
         _again.Click += (_, _) => Start();
+        _loginBtn.Click += (_, _) =>
+        {
+            if (_device == null) return;
+            if (_loginRow.Visible && _loginNote.Text == LoginPrompt) { _loginRow.Visible = false; return; }
+            AskLogin(LoginPrompt);
+            _user.Focus();
+        };
+        _popOut.Click += (_, _) => { if ((_elsewhere ?? _device) is { } d) PopOutRequested?.Invoke(d); };
+        _copyDetails.Click += (_, _) => Ui.Copy(_details.Text);
         _join.Click += (_, _) => Start(joinAllowed: true);
         _useLogin.Click += (_, _) =>
         {
@@ -246,6 +296,50 @@ internal sealed class DevicePanel : Panel
         Clear();
     }
 
+    private const string LoginPrompt = "The camera's user name and password (the ones for its web page). Used for its details and video:";
+
+    /// <summary>Rows stacked top to bottom; the last one fills the rest when <paramref name="fillLast"/>.</summary>
+    private static TableLayoutPanel Stack(Padding padding, bool fillLast, params Control[] rows)
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = padding, RowCount = rows.Length };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < rows.Length; i++)
+        {
+            bool fill = fillLast && i == rows.Length - 1;
+            t.RowStyles.Add(new RowStyle(fill ? SizeType.Percent : SizeType.AutoSize, 100));
+            if (fill) rows[i].Dock = DockStyle.Fill;
+            else if (rows[i] is Sparkline or StatusBanner or StatusList) rows[i].Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            else rows[i].Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            t.Controls.Add(rows[i], 0, i);
+        }
+        if (!fillLast) { t.AutoSize = true; t.AutoSizeMode = AutoSizeMode.GrowAndShrink; t.Dock = DockStyle.Top; }
+        return t;
+    }
+
+    private static Panel Scroller(Control content)
+    {
+        var p = new Panel { AutoScroll = true };
+        p.Controls.Add(content);
+        return p;
+    }
+
+    private void SelectTab(Control page)
+    {
+        foreach (var (tab, pg) in _tabs)
+        {
+            bool on = pg == page;
+            tab.Primary = on;
+            tab.Invalidate();
+            pg.Visible = on;
+        }
+    }
+
+    /// <summary>Own window: show the tab with this name ("Video & network"…).</summary>
+    public void ShowTab(string name)
+    {
+        foreach (var (tab, pg) in _tabs) if (tab.Text == name) SelectTab(pg);
+    }
+
     private static FlowLayoutPanel Flow(params Control[] controls)
     {
         var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
@@ -266,6 +360,11 @@ internal sealed class DevicePanel : Panel
         _output.ForeColor = Theme.Text;
         _graph.BackColor = Theme.Card;
         if (Theme.Icons != null) { _again.Font = Theme.Icons; _again.Text = "\uE72C"; } // Refresh icon
+        _banner.ApplyTheme();
+        _line.BackColor = Theme.CardBorder;
+        _details.Font = Theme.Mono;
+        _details.ForeColor = Theme.Text;
+        _statusList.Invalidate();
     }
 
     public DeviceTools? Tools
@@ -285,6 +384,7 @@ internal sealed class DevicePanel : Panel
             return;
         }
         Stop();
+        _elsewhere = null;
         _device = d;
         _url.Text = "";
         _result = null;
@@ -308,6 +408,18 @@ internal sealed class DevicePanel : Panel
         if (_device != null && _waitingForScan) { _waitingForScan = false; Start(); }
     }
 
+    /// <summary>Side panel: the device is open in its own window, so its checks run there (not twice).</summary>
+    public void ShowElsewhere(Device d)
+    {
+        if (ReferenceEquals(_elsewhere, d)) return;
+        Clear();
+        _elsewhere = d;
+        _title.Text = string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description;
+        _subtitle.Text = "Open in its own window. Its checks run there.";
+        _popOut.Text = "Show its window";
+        _popOut.Enabled = true;
+    }
+
     /// <summary>Stops everything (e.g. before a new scan).</summary>
     public void Stop()
     {
@@ -327,6 +439,39 @@ internal sealed class DevicePanel : Panel
         _subtitle.Text = string.Join("  ·  ", new[] { d.Ip.ToString(), d.Vendor, d.Mac, d.OpenPorts.Count > 0 ? "ports " + d.OpenPortsText : null }
             .Where(x => !string.IsNullOrWhiteSpace(x)));
         _open.Enabled = true;
+        _popOut.Text = "Open in window";
+        UpdateDetails();
+    }
+
+    /// <summary>Details tab: everything known about the device, plus what the camera told over ONVIF.</summary>
+    private void UpdateDetails()
+    {
+        if (!_full || _device is not { } d) return;
+        var sb = new System.Text.StringBuilder(DeviceDetailsWindow.Describe(d, _tools?.Profile?.Invoke(d)));
+        void Line(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) sb.AppendLine($"{k,-22}{v}"); }
+        if (_snapshot?.Onvif is { Answered: true } o)
+        {
+            sb.AppendLine().AppendLine("From the camera (ONVIF)");
+            Line("Manufacturer", o.Manufacturer);
+            Line("Model", o.Model);
+            Line("Firmware", o.Firmware);
+            Line("Serial number", o.Serial);
+            if (o.Network is { } n)
+            {
+                Line("Address", n.Address != null ? $"{n.Address}/{n.Prefix}" + (n.Dhcp == true ? " (DHCP)" : n.Dhcp == false ? " (fixed)" : "") : null);
+                Line("Gateway", n.Gateways.Count > 0 ? string.Join(", ", n.Gateways) : null);
+                Line("Link", n.LinkSpeedMbps is { } sp ? $"{sp} Mbps {n.Duplex}".Trim() : null);
+            }
+            Line("Time source", o.TimeSource);
+            Line("Clock", o.ClockOffset is { } off ? (Math.Abs(off.TotalSeconds) < 60 ? "right" : $"off by {off.Duration():d\\.hh\\:mm\\:ss}") : null);
+            foreach (var p in o.Profiles)
+                Line("Stream " + (p.Name ?? p.Token), string.Join(", ", new[] { p.Encoding, p.Width is { } w ? $"{w}x{p.Height}" : null,
+                    p.FrameRate is { } f ? $"{f:0.#} fps" : null, p.BitrateKbps is { } b ? $"max {LogNormalizer.Mbps(b)}" : null }.Where(x => x != null)));
+            if (o.LoginAccepted == null) sb.AppendLine("  (Log in to read more: firmware, serial, network and video settings.)");
+        }
+        if (_urlText.Text.Length > 0) Line("Video address", _urlText.Text);
+        string text = sb.ToString().Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+        if (_details.Text != text) _details.Text = text;
     }
 
     private void Clear()
@@ -334,16 +479,25 @@ internal sealed class DevicePanel : Panel
         Stop();
         _device = null;
         _title.Text = "No device selected";
-        _subtitle.Text = "Select a device in the list: its health, live bandwidth and video are checked automatically.";
+        _subtitle.Text = "Select a device in the list: it is checked automatically. Double-click it to open it in its own window.";
         SetState("", Theme.TextSecondary);
-        foreach (var b in new[] { _open, _ping, _trace, _copy, _again }) b.Enabled = false;
+        foreach (var b in new[] { _open, _ping, _trace, _copy, _again, _loginBtn, _popOut }) b.Enabled = false;
+        _elsewhere = null;
         ResetSections();
         _output.Text = "";
     }
 
     private void ResetSections()
     {
-        foreach (var b in new[] { _ping, _trace, _copy, _again }) b.Enabled = _device != null;
+        foreach (var b in new[] { _ping, _trace, _copy, _again, _loginBtn, _popOut }) b.Enabled = _device != null;
+        _vstate.Phase = VideoPhase.NotStarted;
+        _vstate.Detail = null;
+        _vstate.Kbps = null;
+        _vstate.Fps = null;
+        _vstate.LossPercent = 0;
+        _reachProblem = null;
+        _checkError = null;
+        _isCamera = _device?.Kind == DeviceKind.Camera;
         _reachRow.Visible = false;
         _loginRow.Visible = false;
         _urlRow.Visible = false;
@@ -375,6 +529,7 @@ internal sealed class DevicePanel : Panel
         _fillingStreams = false;
         _streamFromLive = false;
         _output.Text = _device == null ? "" : "Checking…";
+        RefreshStatus();
     }
 
     // ------------------------------------------------------------------ the checks
@@ -388,6 +543,7 @@ internal sealed class DevicePanel : Panel
         _portCts?.Cancel();
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
+        _checking = true;
         ResetSections();
         _ = RunAsync(d, tools, joinAllowed, loginOverride, ct);
         _ = RunPortAsync(d, tools, ct);
@@ -421,6 +577,7 @@ internal sealed class DevicePanel : Panel
             //    Devices that are not cameras get ping and path only: no ONVIF, so no camera password is sent to them.
             string? customUrl = CustomUrls.GetValueOrDefault(d.Ip.ToString());
             bool camera = d.Kind == DeviceKind.Camera || customUrl != null;
+            _isCamera = camera;
             _login = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Onvif) : null);
             _videoLogin = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Video) : null);
             var check = tools.Health();
@@ -440,7 +597,7 @@ internal sealed class DevicePanel : Panel
 
             if (!camera)
             {
-                SetVideo("Not a camera, so there is no video to measure (its total traffic is under Switch port).", Theme.TextSecondary);
+                SetVideo(VideoPhase.NotCamera, "Not a camera, so there is no video to measure (its total traffic is under Switch port).");
                 _urlText.Text = "Streams video anyway (an encoder)?";
                 _changeUrl.Text = "Enter its address";
                 _urlLine.Visible = true;
@@ -459,6 +616,10 @@ internal sealed class DevicePanel : Panel
         catch (Exception ex)
         {
             if (!ct.IsCancellationRequested) { SetState("The check failed: " + ex.Message, Red); }
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) { _checking = false; RefreshStatus(); UpdateDetails(); }
         }
     }
 
@@ -583,10 +744,19 @@ internal sealed class DevicePanel : Panel
         else _video.Text = "Video check: " + (_proberMissing ?? "ffmpeg is not available.");
     }
 
-    private void SetVideo(string text, Color color)
+    private void SetVideo(VideoPhase phase, string text, string? detail = null)
     {
         _videoStatus.Text = text;
-        _videoStatus.ForeColor = color;
+        _videoStatus.ForeColor = phase switch
+        {
+            VideoPhase.Playing => Green,
+            VideoPhase.NeedsLogin or VideoPhase.NotFound => Amber,
+            VideoPhase.LoginRefused or VideoPhase.NoRtsp or VideoPhase.Failed => Red,
+            _ => Theme.TextSecondary,
+        };
+        _vstate.Phase = phase;
+        _vstate.Detail = detail;
+        RefreshStatus();
     }
 
     /// <summary>The stream address and where it came from, under the status line.</summary>
@@ -610,7 +780,7 @@ internal sealed class DevicePanel : Panel
             .Where(u => u != failedUrl).ToList();
         var progress = new Progress<(int Done, int Total)>(p =>
         {
-            if (!ct.IsCancellationRequested) SetVideo($"Looking for the video stream address… (asking the camera, {p.Done} of {p.Total})", Theme.TextSecondary);
+            if (!ct.IsCancellationRequested) SetVideo(VideoPhase.Searching, $"Looking for the video stream address… (asking the camera, {p.Done} of {p.Total})");
         });
         _urlRow.Visible = false;
         _urlLine.Visible = false;
@@ -627,18 +797,19 @@ internal sealed class DevicePanel : Panel
                 StartLive();
                 break;
             case DescribeOutcome.LoginNeeded:
-                SetVideo(_videoLogin == null ? "The camera needs its login to show video." : $"The camera refused the login \"{_videoLogin.User}\" for video.", Amber);
+                SetVideo(_videoLogin == null ? VideoPhase.NeedsLogin : VideoPhase.LoginRefused,
+                    _videoLogin == null ? "The camera needs its login to show video." : $"The camera refused the login \"{_videoLogin.User}\" for video.");
                 if (_videoLogin != null) Logins.Refuse(DeviceId(d), LoginService.Video, _videoLogin);
                 AskLogin(_videoLogin == null
                     ? "Enter the camera's user name and password to find and measure its video stream:"
                     : $"The camera refused \"{_videoLogin.User}\". It will not be tried again automatically. Enter the right login:");
                 break;
             case DescribeOutcome.Unreachable:
-                SetVideo($"No answer on the camera's RTSP port {HealthCheck.RtspPort(snap)} ({r.Detail}). RTSP may be off in the camera, or on another port.", Red);
+                SetVideo(VideoPhase.NoRtsp, $"No answer on the camera's RTSP port {HealthCheck.RtspPort(snap)} ({r.Detail}). RTSP may be off in the camera, or on another port.");
                 AskUrl("If RTSP is on another port, enter the full address (rtsp://address:port/path):");
                 break;
             default:
-                SetVideo($"Could not find the video stream address automatically (asked {r.Tried} usual addresses).", Amber);
+                SetVideo(VideoPhase.NotFound, $"Could not find the video stream address automatically (asked {r.Tried} usual addresses).");
                 AskUrl("Enter it from the camera's manual or web page (Network → RTSP), or pick one:");
                 break;
         }
@@ -695,7 +866,7 @@ internal sealed class DevicePanel : Panel
         _graph.Visible = false;
         _urlRow.Visible = false;
         ShowUrl(url, origin);
-        SetVideo("Connecting to the video stream…", Theme.TextSecondary);
+        SetVideo(VideoPhase.Connecting, "Connecting to the video stream…");
         StartVideoCheck(url);
         _liveCts = CancellationTokenSource.CreateLinkedTokenSource(parent.Token);
         var ct = _liveCts.Token;
@@ -723,13 +894,18 @@ internal sealed class DevicePanel : Panel
                     {
                         playing = true;
                         VideoLoginWorked(device, tools, login, onvifLogin);
-                        SetVideo("Playing - measured live, every second.", Green);
+                        SetVideo(VideoPhase.Playing, "Playing - measured live, every second.");
+                        UpdateDetails();
                         _kbps.Visible = true;
                         _graph.Visible = true;
                     }
                     _graph.Data = stats.History;
                     _graph.Peak = configured;
                     _kbps.Text = LogNormalizer.Mbps(sample.Kbps);
+                    _vstate.Kbps = stats.AverageKbps > 0 ? stats.AverageKbps : sample.Kbps;
+                    _vstate.Fps = stats.Fps;
+                    _vstate.LossPercent = stats.LossPercent;
+                    if (stats.Seconds % 2 == 0) RefreshStatus();
                     _bwDetails.Text = $"{stats.Codec} · {stats.Fps:0} fps · average {LogNormalizer.Mbps(stats.AverageKbps)} · peak {LogNormalizer.Mbps(stats.PeakKbps)}" +
                         (stats.KeyframeInterval is { } k ? $" · key frame every {k:0.#} s" : "") +
                         (configured is { } c ? $" · set to max {LogNormalizer.Mbps(c)}" : "") +
@@ -774,9 +950,10 @@ internal sealed class DevicePanel : Panel
                         _ = FindStreamAsync(url);
                         return;
                     }
-                    SetVideo(ex.LoginRefused
+                    SetVideo(ex.LoginRefused ? (login == null ? VideoPhase.NeedsLogin : VideoPhase.LoginRefused) : VideoPhase.Failed,
+                        ex.LoginRefused
                         ? (login == null ? "The video stream needs the camera's login." : $"The camera refused the login \"{login.User}\" for video.")
-                        : $"The video stream did not open: {ex.Message}", ex.LoginRefused ? Amber : Red);
+                        : $"The video stream did not open: {ex.Message}", ex.Message);
                     if (!ex.LoginRefused) AskUrl(_searched ? "None of the usual addresses worked. Enter the camera's stream address:" : "Wrong stream address? Enter another one:");
                     if (ex.LoginRefused && _device != null && _tools != null)
                     {
@@ -795,7 +972,7 @@ internal sealed class DevicePanel : Panel
             }
             catch (Exception ex)
             {
-                Post(() => { if (!ct.IsCancellationRequested) { _kbps.Visible = false; _graph.Visible = false; SetVideo("The video stream stopped: " + ex.Message, Red); } });
+                Post(() => { if (!ct.IsCancellationRequested) { _kbps.Visible = false; _graph.Visible = false; SetVideo(VideoPhase.Failed, "The video stream stopped: " + ex.Message, ex.Message); } });
             }
         }, ct);
     }
@@ -923,13 +1100,8 @@ internal sealed class DevicePanel : Panel
     private void ShowResult(HealthResult r)
     {
         _result = r;
-        int problems = r.Findings.Count(f => f.Severity >= Severity.Warning);
-        if (problems == 0) SetState("● Healthy - no problems found", Green);
-        else
-        {
-            var main = r.Findings[0];
-            SetState($"● {(problems == 1 ? "1 problem" : $"{problems} problems")}: {main.Title}", main.Severity == Severity.Problem ? Red : Amber);
-        }
+        RefreshStatus();
+        UpdateDetails();
         ShowView(_view);
     }
 
@@ -959,6 +1131,8 @@ internal sealed class DevicePanel : Panel
         _reachNote.Text = text;
         _join.Visible = join;
         _reachRow.Visible = true;
+        _reachProblem = join ? "The laptop is not in this device's network yet, so it cannot talk to it." : text;
+        RefreshStatus();
     }
 
     private static Color Green => Theme.Dark ? Color.FromArgb(108, 203, 95) : Color.FromArgb(15, 123, 15);
@@ -969,6 +1143,37 @@ internal sealed class DevicePanel : Panel
     {
         _state.Text = text;
         _state.ForeColor = color;
+        _progress = text.Length > 0 ? text : null;
+        if (color == Red) _checkError = text;
+        RefreshStatus();
+    }
+
+    /// <summary>Plain-language status: the coloured sentence on top and the line per area, from everything known so far.</summary>
+    private void RefreshStatus()
+    {
+        if (_device is not { } d)
+        {
+            _banner.Show(StatusLevel.Info, "", null);
+            _statusList.Items = Array.Empty<StatusItem>();
+            return;
+        }
+        if (_checkError != null && _result == null)
+        {
+            _banner.Show(StatusLevel.Problem, _checkError, "Press ↻ to check again.");
+            return;
+        }
+        var s = PlainStatus.Build(new PlainStatusInput
+        {
+            Checking = _checking || _waitingForScan,
+            Progress = _progress,
+            IsCamera = _isCamera,
+            ReachProblem = _reachProblem,
+            Result = _result,
+            Video = _vstate,
+            LoginUser = (_videoLogin ?? _login)?.User,
+        });
+        _banner.Show(s.Level, s.Headline, s.Advice);
+        _statusList.Items = s.Items;
     }
 
     private void Post(Action action)
