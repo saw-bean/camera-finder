@@ -187,3 +187,78 @@ internal sealed class StatusList : Control
         }
     }
 }
+
+/// <summary>Simple tabs: names in a row, the chosen one bold with an accent line under it.</summary>
+internal sealed class TabStrip : Control
+{
+    private readonly List<string> _tabs = new();
+    private readonly HashSet<string> _hidden = new();
+    private string? _selected;
+    private string? _hover;
+    private readonly List<(string Name, Rectangle Box)> _boxes = new();
+
+    public event Action<string>? Selected;
+
+    public TabStrip()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = 34;
+        Margin = new Padding(0, 6, 0, 0);
+        Cursor = Cursors.Hand;
+    }
+
+    public void Add(string name) { _tabs.Add(name); _selected ??= name; Invalidate(); }
+
+    public string? Current => _selected;
+
+    public void SetVisible(string name, bool visible)
+    {
+        if (visible ? _hidden.Remove(name) : _hidden.Add(name)) Invalidate();
+    }
+
+    public bool IsShown(string name) => _tabs.Contains(name) && !_hidden.Contains(name);
+
+    public void Select(string name)
+    {
+        if (!IsShown(name)) name = _tabs.First(IsShown);
+        _selected = name;
+        Invalidate();
+        Selected?.Invoke(name);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var h = _boxes.FirstOrDefault(b => b.Box.Contains(e.Location)).Name;
+        if (h != _hover) { _hover = h; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { _hover = null; Invalidate(); }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        var hit = _boxes.FirstOrDefault(b => b.Box.Contains(e.Location)).Name;
+        if (hit != null) Select(hit);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Card);
+        _boxes.Clear();
+        int x = 0;
+        using (var line = new Pen(Theme.CardBorder)) g.DrawLine(line, 0, Height - 1, Width, Height - 1);
+        foreach (var name in _tabs.Where(IsShown))
+        {
+            bool on = name == _selected;
+            var font = on ? Theme.BodyStrong : Theme.Body;
+            int w = TextRenderer.MeasureText(name, Theme.BodyStrong).Width + 18;
+            var box = new Rectangle(x, 0, w, Height);
+            _boxes.Add((name, box));
+            TextRenderer.DrawText(g, name, font, new Rectangle(x, 0, w, Height - 4),
+                on ? Theme.Text : name == _hover ? Theme.Text : Theme.TextSecondary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            if (on) using (var accent = new SolidBrush(Theme.Accent)) g.FillRectangle(accent, x + 8, Height - 3, w - 16, 3);
+            x += w;
+        }
+    }
+}

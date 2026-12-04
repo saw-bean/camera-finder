@@ -33,39 +33,42 @@ port back exactly as it was.
    isolated mode on that port. (Tick *Don't ask again* if you like.)
 3. The list fills in. *Type* says what each device is, with "Possibly ..." when the evidence is thin. Right-click
    → **View details** shows why.
-4. Double-click a device to open it in its own window (or right-click → **Open web interface** to go straight to its
-   web page, which opens in the **Browser** page). See *The device window* below.
+4. Double-click a device (or right-click → **Open web interface**). Its web page opens in the **Browser** page.
+   The panel on the right shows how the device is doing. See *The device panel* below.
 5. Configure the device. Use **Save device profile / notes…** to remember it for next time.
 6. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
-## The device window
+## The device panel (right side)
 
-Double-click a device (or right-click → **Open device window**, or **Open in window** in the side panel) to see it in
-its own window. It is checked automatically, the same way as in the side panel.
+Click a device in the list and the panel on the right checks it automatically.
 
-- **At the top**, one sentence in plain words says how it is doing. It's green when all is well, amber when something
-  needs attention, red when something is wrong, and grey while it is still checking. Underneath, it says **what to do**
-  about it.
-- **Open web page**, **Log in**, **Ping**, **Trace**, **Copy IP** and **↻** (check again) sit under the status. **Log in**
-  asks for the camera's user name and password, the same ones as on its web page. They are used for its details and
+- **At the top** is the device's name and what it is (camera, switch, computer…), then one sentence in plain words
+  about how it is doing:
+  - green: all is well
+  - amber: something needs attention
+  - red: something is wrong
+  - grey: still checking or **still finding out what the device is**
+
+  Underneath, it says **what to do** about it.
+- **Open web page**, **Log in** and **More** (ping, trace the path, copy the IP address, copy the details). **Log in**
+  asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
   its video, and remembered for next time.
-- **Overview** has one line for each area, each with a mark (✓, !, ✕), a sentence and what to do:
-  - **Connection**: does it answer, does it lose messages?
-  - **Login**: was it accepted?
-  - **Video**: is video coming through?
-  - **Picture**: e.g. "Full HD, smooth (30 pictures a second)".
-  - **Network use**: e.g. "about 4 Mbps, normal for a camera".
-  - **Clock**: is the camera's time right?
-  - Anything else the health check found.
-- **Video & network** has the numbers for technicians: the live bandwidth graph, the stream address, the ffmpeg
-  check, live view delay, the switch port and the path.
-- **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
-  firmware, serial number, network settings and video streams. **Copy details** copies it for a ticket.
-- **Diagnosis** has the full write-up, the event timeline and the raw data.
+- **Tabs:**
+  - **Overview** has one plain line for each area, each with a mark (✓, !, ✕), a sentence and what to do. **What it
+    is** says, for example, "A camera (Dahua). Confirmed: it answers as one over ONVIF." For cameras there are also
+    **Connection**, **Login**, **Video**, **Picture**, **Network use** and **Clock** lines.
+  - **Live view** (cameras only) plays the camera's video right in the app. Use it when the camera's web page asks
+    you to install a plugin (Dahua, Hikvision and others ask for an old *webplugin.exe* / ActiveX player). Modern
+    browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
+    view doesn't need it. If the camera has several streams, pick one; the smallest starts first, which is lightest
+    on the network.
+  - **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
+    firmware, serial number, network settings and video streams.
+  - **Technical** has the numbers for technicians: the live bandwidth graph, the stream address, the ffmpeg check,
+    live view delay, the switch port, the path, and the full diagnosis.
 
-While a device is open in its own window, the side panel only shows its name, so it is not checked twice. Esc closes
-the window.
+Double-click a device to open its web page.
 
 ## Devices with no IP address (found by MAC only)
 

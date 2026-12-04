@@ -1,6 +1,6 @@
 # Downloads the helper programs the installer ships in the "tools" folder and checks each download against a
 # pinned SHA-256, so a changed or tampered file fails the build instead of being shipped.
-#   ffprobe.exe  (FFmpeg, GPL v3, static build from gyan.dev) - video stream checks in the health check
+#   ffprobe.exe, ffmpeg.exe  (FFmpeg, GPL v3, static build from gyan.dev) - video checks and the in-app live view
 #   iperf3.exe + cygwin1.dll (iperf3 BSD-3, Cygwin LGPL v3, build by ar51an) - the speed test server
 # Usage: pwsh tools/fetch-tools.ps1 -Destination publish/tools
 # To update: change the URL and put the new file's SHA-256 (GitHub shows it on the release page) below.
@@ -14,7 +14,7 @@ $downloads = @(
         Name   = 'ffmpeg'
         Url    = 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip'
         Sha256 = '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba'
-        Files  = @{ 'ffmpeg-9.0.2-essentials_build/bin/ffprobe.exe' = 'ffprobe.exe'; 'ffmpeg-9.0.2-essentials_build/LICENSE' = 'licenses/FFmpeg-LICENSE.txt' }
+        Files  = @{ 'ffmpeg-9.0.2-essentials_build/bin/ffprobe.exe' = 'ffprobe.exe'; 'ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe' = 'ffmpeg.exe'; 'ffmpeg-9.0.2-essentials_build/LICENSE' = 'licenses/FFmpeg-LICENSE.txt' }
         Source = 'FFmpeg 9.0.2 source: https://github.com/FFmpeg/FFmpeg/commit/946fcce07b (build: https://www.gyan.dev/ffmpeg/builds/)'
     },
     @{

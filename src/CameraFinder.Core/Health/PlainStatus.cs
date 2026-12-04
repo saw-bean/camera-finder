@@ -1,3 +1,5 @@
+using CameraFinder.Core.Model;
+
 namespace CameraFinder.Core.Health;
 
 /// <summary>How a status line reads at a glance: grey while checking, green, amber or red.</summary>
@@ -37,6 +39,16 @@ public sealed class PlainStatusInput
     public VideoState Video { get; init; } = new();
     /// <summary>User name of the login in use, if any.</summary>
     public string? LoginUser { get; init; }
+
+    // What the device is, as the scan worked it out.
+    public DeviceCategory Category { get; init; }
+    public Confidence Confidence { get; init; }
+    public string? Vendor { get; init; }
+    public string? Model { get; init; }
+    /// <summary>Why the scan thinks so ("Answers ONVIF as a video device").</summary>
+    public IReadOnlyList<string> Evidence { get; init; } = Array.Empty<string>();
+    /// <summary>The scan is still running, so what it is may still change.</summary>
+    public bool Scanning { get; init; }
 }
 
 /// <summary>
@@ -52,7 +64,8 @@ public static class PlainStatus
     {
         var items = new List<StatusItem>();
         var snap = i.Result?.Snapshot;
-        string thing = i.IsCamera ? "camera" : "device";
+        string thing = i.IsCamera ? "camera" : Thing(i.Category, i.Confidence);
+        items.Add(WhatItIs(i, snap));
 
         // Connection
         if (i.ReachProblem != null)
@@ -149,6 +162,8 @@ public static class PlainStatus
             return new(StatusLevel.Problem, worst.Text, worst.Advice, items);
         if (worst != null)
             return new(StatusLevel.Attention, worst.Text, worst.Advice, items);
+        if (items[0].Level == StatusLevel.Checking && !items.Skip(1).Any(x => x.Level == StatusLevel.Good))
+            return new(StatusLevel.Checking, "Finding out what this device is…", i.Progress, items);
         if (i.Checking || items.Any(x => x.Level == StatusLevel.Checking))
         {
             bool online = items.Any(x => x.Area == "Connection" && x.Level == StatusLevel.Good);
@@ -160,6 +175,69 @@ public static class PlainStatus
             return new(StatusLevel.Good, "Everything looks good. The camera is online and its video is coming through.", null, items);
         return new(StatusLevel.Good, $"The {thing} is online and answering. No problems found.", null, items);
     }
+
+    /// <summary>"A camera (Dahua IPC-HFW2431S). It answers ONVIF as a video device." or "Finding out what this device is…".</summary>
+    private static StatusItem WhatItIs(PlainStatusInput i, HealthSnapshot? snap)
+    {
+        string maker = string.Join(" ", new[] { i.Vendor, i.Model }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase));
+        string Named(string what) => maker.Length > 0 ? $"{what} ({maker})." : what + ".";
+
+        // Proof from the checks themselves beats any guess from the scan.
+        if (i.IsCamera && i.Video.Phase == VideoPhase.Playing)
+            return new("What it is", StatusLevel.Good, Named("A camera") + " Confirmed: its video plays.");
+        if (snap?.Onvif is { Answered: true } && i.Category is DeviceCategory.Camera or DeviceCategory.Recorder)
+            return new("What it is", StatusLevel.Good, Named(Article(i.Category)) + " Confirmed: it answers as one over ONVIF.");
+
+        bool known = i.Category is not (DeviceCategory.Unknown or DeviceCategory.WebDevice);
+        string why = i.Evidence.FirstOrDefault(e => !e.StartsWith("Also:", StringComparison.Ordinal)) is { } e ? $" {e.TrimEnd('.')}." : "";
+        if (known && i.Confidence >= Confidence.Medium)
+            return new("What it is", StatusLevel.Good, Named(Article(i.Category)) + why);
+        if (i.Scanning || i.Checking)
+            return new("What it is", StatusLevel.Checking, known
+                ? $"Probably {Article(i.Category).ToLowerInvariant()}. Still finding out…"
+                : "Finding out what this device is…");
+        if (known)
+            return new("What it is", StatusLevel.Info, $"Probably {Article(i.Category).ToLowerInvariant()}{(maker.Length > 0 ? $" ({maker})" : "")}, not confirmed.{why}");
+        return new("What it is", StatusLevel.Info,
+            i.Category == DeviceCategory.WebDevice ? Named("A device with a web page") + " What kind is not known." : "Could not tell what this device is.",
+            "Open its web page: it usually says what it is.");
+    }
+
+    /// <summary>"A camera", "A network switch"…</summary>
+    public static string Article(DeviceCategory c) => c switch
+    {
+        DeviceCategory.Camera => "A camera",
+        DeviceCategory.Recorder => "A video recorder (NVR/DVR)",
+        DeviceCategory.AccessControl => "A door access controller",
+        DeviceCategory.Plc => "A PLC (industrial controller)",
+        DeviceCategory.IoModule => "An I/O module",
+        DeviceCategory.Industrial => "An industrial controller",
+        DeviceCategory.Sensor => "A sensor",
+        DeviceCategory.Switch => "A network switch",
+        DeviceCategory.Router => "A router",
+        DeviceCategory.AccessPoint => "A Wi-Fi access point",
+        DeviceCategory.Printer => "A printer",
+        DeviceCategory.Server => "A server",
+        DeviceCategory.Computer => "A computer",
+        DeviceCategory.EmbeddedLinux => "A small Linux device",
+        DeviceCategory.WebDevice => "A device with a web page",
+        _ => "A device",
+    };
+
+    /// <summary>The word used in sentences: "The switch is online…".</summary>
+    private static string Thing(DeviceCategory c, Confidence conf) => conf < Confidence.Medium ? "device" : c switch
+    {
+        DeviceCategory.Camera => "camera",
+        DeviceCategory.Recorder => "recorder",
+        DeviceCategory.AccessControl or DeviceCategory.Plc or DeviceCategory.Industrial => "controller",
+        DeviceCategory.Switch => "switch",
+        DeviceCategory.Router => "router",
+        DeviceCategory.AccessPoint => "access point",
+        DeviceCategory.Printer => "printer",
+        DeviceCategory.Server => "server",
+        DeviceCategory.Computer => "computer",
+        _ => "device",
+    };
 
     private static StatusItem VideoItem(VideoState v) => v.Phase switch
     {
