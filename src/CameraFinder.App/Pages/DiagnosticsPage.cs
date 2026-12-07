@@ -8,129 +8,169 @@ using CameraFinder.Core.Net;
 namespace CameraFinder.App;
 
 /// <summary>
-/// Device &amp; Network Diagnosis: every check, fix and trick in one place, grouped by what you want to do. Pick a device
-/// at the top (or leave it empty for the network), then:
-/// - Check the device: status, live view, ping, path, port, video address, details.
-/// - Fix the device: check again, change its IP, set its clock, restart it, several cameras at once.
-/// - Check the network: diagnosis of cable, addresses, DHCP and conflicts; speed test; ARP, routes, adapters.
-/// - Good to know: short tricks for the usual problems on site.
-/// Results show at the bottom.
+/// Device &amp; Network Diagnosis: the checks and fixes, out of the device panel so that stays simple. Pick a device at
+/// the top, then one of four tabs:
+/// - This device: quick checks (check again, ping, path, port) and its live measurements (video bandwidth, delay,
+///   switch port, path, full diagnosis).
+/// - Fix cameras: change IP, set clock, restart, several cameras at once.
+/// - Network: diagnosis of cable, addresses, DHCP and conflicts; speed test; ARP, routes, adapters.
+/// - Tips: short tricks for the usual problems on site.
 /// </summary>
 internal sealed class DiagnosticsPage : Page
 {
     private readonly IShell _shell;
-    private readonly ComboBox _target = new() { Width = 340, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(3, 4, 3, 3) };
+    private readonly ComboBox _target = new() { Width = 360, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(3, 4, 3, 3) };
     private readonly TextBox _port = Ui.Box(60, "Port");
     private readonly Label _targetNote = Ui.Text("", secondary: true);
     private readonly FluentListView _findings = Ui.Table(("", 9), ("Finding", 30), ("What it means", 36), ("What to do", 25));
     private readonly TextBox _output = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
+    private readonly TextBox _deviceOutput = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = 0, Width = 600, Visible = false };
     private readonly List<(FluentButton Button, bool NeedsDevice, bool CameraOnly)> _deviceButtons = new();
+    private readonly TabStrip _tabs = new();
+    private readonly Dictionary<string, Control> _pages = new();
+    private const string TabDevice = "This device", TabFix = "Fix cameras", TabNetwork = "Network", TabTips = "Tips";
 
     public override string Title => "Device & Network Diagnosis";
+    public override string NavTitle => "Diagnosis";
     public override string Glyph => "\uE9D9"; // diagnostic
 
     private const string Tricks =
-        "• Device not found? Make sure the laptop's cable is in the same switch/VLAN, then Scan. Isolated mode (Network Manager) reaches devices in any address range.\r\n" +
-        "• A device shows only a MAC address (no IP)? It is asking for one: right-click it in Device Discovery → Give it an address (DHCP).\r\n" +
-        "• The camera's web page asks for a plugin (webplugin.exe…)? Use Live view here, or open the page in compatibility mode.\r\n" +
-        "• Live view or bandwidth says \"needs login\"? Press Log in in the device panel: the same user name and password as its web page.\r\n" +
-        "• Wrong time on recordings? Set the camera's clock, best to a time server (most recorders are one).\r\n" +
-        "• Video smears or freezes? Look at Picture and Network use in the Overview, then the switch port in Technical: errors there mean a bad cable or port.\r\n" +
-        "• Two devices with the same IP (conflict)? Run Diagnose the network: it names both MAC addresses. Change one with Change IP address.\r\n" +
-        "• Camera not recording? Select the recorder: its Channels tab shows every channel that is not recorded.\r\n" +
-        "• Lost a camera's password? Use the maker's reset (button or tool). Camera Finder never tries to guess passwords.";
+        "Device not found?\r\n   Make sure the laptop's cable is in the same switch or VLAN, then Scan. Isolated mode (Network Manager) reaches devices in any address range.\r\n\r\n" +
+        "A device shows only a MAC address, no IP?\r\n   It is asking for an address: right-click it in Device Discovery → Give it an address (DHCP).\r\n\r\n" +
+        "The camera's web page asks for a plugin (webplugin.exe…)?\r\n   Use Live view in the device panel, or open its page in compatibility mode.\r\n\r\n" +
+        "Live view says \"needs login\"?\r\n   Press Log in in the device panel: the same user name and password as its web page.\r\n\r\n" +
+        "Wrong time on recordings?\r\n   Fix cameras → Set the clock, best to a time server (most recorders are one).\r\n\r\n" +
+        "Video smears or freezes?\r\n   This device → look at the switch port: errors there mean a bad cable or port. A link at 10 or 100 Mbit/s usually means a bad termination.\r\n\r\n" +
+        "Two devices with the same IP (conflict)?\r\n   Network → Diagnose the network names both MAC addresses. Change one with Fix cameras → Change IP address.\r\n\r\n" +
+        "Camera not recording?\r\n   Select the recorder: its Channels tab shows every channel that is not recorded.\r\n\r\n" +
+        "Lost a camera's password?\r\n   Use the maker's reset (button or tool). Camera Finder never tries to guess passwords.";
 
     public DiagnosticsPage(IShell shell)
     {
         _shell = shell;
         _port.Text = "80";
 
-        // Which device.
-        var useSelected = Ui.Btn("Use the selected device");
-        useSelected.Click += (_, _) => { if (_shell.SelectedDevice is { } d) SetTarget(d.Ip); };
+        // Which device: the one selected in Device Discovery, or any address.
         _target.DropDown += (_, _) => FillTargets();
         _target.TextChanged += (_, _) => UpdateTarget();
-        var header = Ui.Card("Device & Network Diagnosis", false,
-            Ui.Text("Pick a device to check or fix it, or leave it empty to check the network. Results show at the bottom.", secondary: true),
-            Ui.Row(Ui.Caption("Device"), _target, useSelected), _targetNote);
+        _target.SelectionChangeCommitted += (_, _) => BeginInvoke(() => { if (PickedDevice() is { } d) _shell.SelectQuietly(d); });
+        _target.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && PickedDevice() is { } d) { e.SuppressKeyPress = true; _shell.SelectQuietly(d); } };
+        var header = Ui.Card(null, false,
+            Ui.Row(Ui.Caption("Device"), _target, _targetNote),
+            _tabs);
+        header.Margin = new Padding(0, 0, 0, 6);
 
-        // Groups of tools.
-        FlowLayoutPanel Tool(string text, string what, Func<Task> run, bool needsDevice = true, bool cameraOnly = false, bool primary = false)
+        FluentButton Btn(string text, Func<Task> run, bool needsDevice = true, bool cameraOnly = false, bool primary = false)
         {
-            var b = Ui.Btn(text, primary, 170);
+            var b = Ui.Btn(text, primary, 100);
             b.Click += async (_, _) =>
             {
                 try { await run(); }
-                catch (Exception ex) { _output.Text = $"{text}: {ex.Message}"; }
+                catch (Exception ex) { Say($"{text}: {ex.Message}"); }
             };
             if (needsDevice) _deviceButtons.Add((b, true, cameraOnly));
-            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 1, 0, 1) };
+            return b;
+        }
+        FlowLayoutPanel Tool(string text, string what, Func<Task> run, bool needsDevice = true, bool cameraOnly = false, bool primary = false)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
+            var b = Btn(text, run, needsDevice, cameraOnly, primary);
+            b.MinimumSize = new Size(210, 32);
             row.Controls.Add(b);
-            row.Controls.Add(new Label { Text = what, AutoSize = true, MaximumSize = new Size(210, 0), Tag = "secondary", Margin = new Padding(6, 4, 0, 0) });
+            row.Controls.Add(new Label { Text = what, AutoSize = true, MaximumSize = new Size(420, 0), Tag = "secondary", Margin = new Padding(8, 8, 0, 0) });
             return row;
         }
         Task Dev(DeviceTool t) => PickedDevice() is { } d ? _shell.RunDeviceToolAsync(d, t) : NoDevice();
-        var portBtn = Ui.Btn("Check a port", minWidth: 100);
-        portBtn.Click += async (_, _) => await CheckPortAsync();
-        _deviceButtons.Add((portBtn, true, false));
+        void Page(string name, Control content)
+        {
+            content.Dock = DockStyle.Fill;
+            content.Visible = false;
+            _pages[name] = content;
+            _tabs.Add(name);
+        }
 
-        var check = Ui.Card("Check the device", false,
-            Tool("Status (plain words)", "Is it online, the login, the video, the clock", () => Dev(DeviceTool.Overview), primary: true),
-            Tool("Live view", "Its video in Camera Finder, no plugin needed", () => Dev(DeviceTool.LiveView), cameraOnly: true),
-            Tool("Recorder channels", "Every channel: camera video and recording", () => Dev(DeviceTool.Channels), cameraOnly: true),
-            Tool("Ping (continuous)", "Answers or drops, like ping -t", () => PickedDevice() != null ? Dev(DeviceTool.Ping) : ByIp(ip => new PingWindow(new IcmpPinger(), ip, SourceFor(ip), "", FindForm()))),
-            Tool("Trace the path", "Every hop to it, with losses", () => PickedDevice() != null ? Dev(DeviceTool.Trace) : ByIp(ip => new TraceWindow(new CameraFinder.Core.Health.IcmpHopProber(), ip, SourceFor(ip), "", FindForm()))),
-            Ui.Row(portBtn, _port,
-                new Label { Text = "Is that port open?", AutoSize = true, Tag = "secondary", Margin = new Padding(6, 9, 0, 0) }),
-            Tool("Open ports", "What it offers: web, video, ONVIF…", () => { ShowPorts(); return Task.CompletedTask; }),
-            Tool("Video address (RTSP)", "The base stream address", () => Dev(DeviceTool.RtspInfo), cameraOnly: true),
-            Tool("Bandwidth & numbers", "Live graph, delay, switch port", () => Dev(DeviceTool.Technical), cameraOnly: true),
-            Tool("All details", "Maker, model, MAC, firmware, serial", () => Dev(DeviceTool.Details)));
+        // This device: quick checks in one row, then its live measurements (from the device panel).
+        var quick = Ui.Row(
+            Btn("Check again", () => Dev(DeviceTool.Reconnect), primary: true),
+            Btn("Ping", () => PickedDevice() != null ? Dev(DeviceTool.Ping) : ByIp(ip => new PingWindow(new IcmpPinger(), ip, SourceFor(ip), "", FindForm()))),
+            Btn("Trace the path", () => PickedDevice() != null ? Dev(DeviceTool.Trace) : ByIp(ip => new TraceWindow(new CameraFinder.Core.Health.IcmpHopProber(), ip, SourceFor(ip), "", FindForm()))),
+            Btn("Open ports", () => { ShowPorts(); return Task.CompletedTask; }),
+            Btn("Check port", () => CheckPortAsync()), _port,
+            Btn("Compatibility mode", () => Dev(DeviceTool.Compatibility)));
+        var deviceTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12, 8, 12, 0) };
+        deviceTop.Controls.AddRange(new Control[] { quick, _deviceOutput });
+        var devicePage = new Panel();
+        var measurements = _shell.DeviceMeasurements;
+        measurements.Dock = DockStyle.Fill;
+        var measureHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 0, 0) };
+        measureHost.Controls.Add(measurements);
+        devicePage.Controls.Add(measureHost);
+        devicePage.Controls.Add(deviceTop);
+        Page(TabDevice, devicePage);
 
-        var fix = Ui.Card("Fix the device", false,
-            Tool("Check again", "Reach it again (adds a temporary IP if needed)", () => Dev(DeviceTool.Reconnect), primary: true),
-            Tool("Open its web page", "In the built-in browser", () => Dev(DeviceTool.WebPage)),
-            Tool("Compatibility mode", "Its page in the old engine, for its own plugin", () => Dev(DeviceTool.Compatibility)),
-            Tool("Change IP address…", "New address, mask, gateway or DHCP (ONVIF)", () => Dev(DeviceTool.ChangeAddress), cameraOnly: true),
-            Tool("Set the clock…", "To this laptop's time or a time server", () => Dev(DeviceTool.SetClock), cameraOnly: true),
-            Tool("Restart the camera…", "Back in about a minute", () => Dev(DeviceTool.Restart), cameraOnly: true),
-            Tool("IPs of several cameras…", "New addresses in order, from a first one", () => _shell.BatchCamerasAsync(clocks: false), needsDevice: false),
-            Tool("Clocks of several cameras…", "All set to this laptop's time", () => _shell.BatchCamerasAsync(clocks: true), needsDevice: false));
+        // Fix cameras.
+        var fixPage = new Panel { AutoScroll = true };
+        fixPage.Controls.Add(Ui.Card(null, false,
+            Ui.Text("Changes made over ONVIF with the camera's login. Works with any brand that supports ONVIF.", secondary: true),
+            Tool("Change IP address…", "Give the picked camera a new address, mask and gateway, or DHCP.", () => Dev(DeviceTool.ChangeAddress), cameraOnly: true, primary: true),
+            Tool("Set the clock…", "To this laptop's time now, or keep it right with a time server.", () => Dev(DeviceTool.SetClock), cameraOnly: true),
+            Tool("Restart the camera…", "It is back in about a minute.", () => Dev(DeviceTool.Restart), cameraOnly: true),
+            Tool("IPs of several cameras…", "New addresses in order from a first one, skipping used ones.", () => _shell.BatchCamerasAsync(clocks: false), needsDevice: false),
+            Tool("Clocks of several cameras…", "Set them all to this laptop's time.", () => _shell.BatchCamerasAsync(clocks: true), needsDevice: false)));
+        Page(TabFix, fixPage);
 
-        var net = Ui.Card("Check the network", false,
-            Tool("Diagnose the network", "Cable, addresses, DHCP, conflicts, gateways", () => { RunDiagnosis(); return Task.CompletedTask; }, needsDevice: false, primary: true),
-            Tool("Speed test (iperf3)…", "Bandwidth of a cable run, laptop to laptop", () => { new SpeedTestWindow(FindForm()).Show(FindForm()); return Task.CompletedTask; }, needsDevice: false),
-            Tool("Neighbours (ARP)", "Devices this laptop talked to, with makers", () => { ShowArp(); return Task.CompletedTask; }, needsDevice: false),
-            Tool("Routes", "Which adapter each network goes through", () => { ShowRoutes(); return Task.CompletedTask; }, needsDevice: false),
-            Tool("Adapters", "This laptop's cards, addresses, gateways", () => { ShowAdapters(); return Task.CompletedTask; }, needsDevice: false),
-            Tool("Copy report", "The findings, ready to paste in a ticket", () => { Ui.Copy(Report()); return Task.CompletedTask; }, needsDevice: false));
-
-        var tips = new TextBox { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Text = Tricks, Height = 300, Width = 360, WordWrap = true, ScrollBars = ScrollBars.Vertical };
-        var good = Ui.Card("Good to know", false, tips);
-        foreach (var c in new Control[] { check, fix, net, good }) { c.Dock = DockStyle.None; c.Width = 410; c.Margin = new Padding(0, 0, 10, 10); }
-        var groups = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Top };
-        groups.Controls.AddRange(new Control[] { check, fix, net, good });
-
-        var top = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        top.Controls.Add(groups);
-        top.Controls.Add(header);
+        // Network.
         _findings.SelectedIndexChanged += (_, _) =>
         {
             if (_findings.SelectedItems.Count == 1 && _findings.SelectedItems[0].Tag is Finding f)
                 _output.Text = $"{f.Severity}: {f.Title}\r\n\r\n{f.Explanation}\r\n\r\nWhat to do: {(f.Action.Length > 0 ? f.Action : "nothing")}";
         };
+        var netTools = Ui.Row(
+            Btn("Diagnose the network", () => { RunDiagnosis(); return Task.CompletedTask; }, needsDevice: false, primary: true),
+            Btn("Speed test (iperf3)…", () => { new SpeedTestWindow(FindForm()).Show(FindForm()); return Task.CompletedTask; }, needsDevice: false),
+            Btn("Neighbours (ARP)", () => { ShowArp(); return Task.CompletedTask; }, needsDevice: false),
+            Btn("Routes", () => { ShowRoutes(); return Task.CompletedTask; }, needsDevice: false),
+            Btn("Adapters", () => { ShowAdapters(); return Task.CompletedTask; }, needsDevice: false),
+            Btn("Copy report", () => { Ui.Copy(Report()); return Task.CompletedTask; }, needsDevice: false));
+        netTools.Padding = new Padding(12, 8, 12, 4);
         var results = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 10 };
         results.Panel1.Controls.Add(Ui.Card("Findings", true, _findings));
         results.Panel2.Controls.Add(Ui.Card("Details", true, _output));
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 10 };
-        split.Panel1.Controls.Add(top);
-        split.Panel2.Controls.Add(results);
-        Controls.Add(split);
-        HandleCreated += (_, _) =>
-        {
-            try { split.SplitterDistance = Math.Max(260, split.Height * 62 / 100); results.SplitterDistance = Math.Max(300, results.Width * 55 / 100); } catch { }
-        };
+        var netPage = new Panel();
+        netPage.Controls.Add(results);
+        netPage.Controls.Add(netTools);
+        Page(TabNetwork, netPage);
+        HandleCreated += (_, _) => { try { results.SplitterDistance = Math.Max(300, results.Width * 55 / 100); } catch { } };
+
+        // Tips.
+        var tips = new TextBox { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Text = Tricks, WordWrap = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
+        var tipsPage = new Panel { Padding = new Padding(16, 12, 16, 12) };
+        tipsPage.Controls.Add(tips);
+        Page(TabTips, tipsPage);
+
+        foreach (var pg in _pages.Values) Controls.Add(pg);
+        Controls.Add(header);
+        _tabs.Selected += name => { foreach (var (n, pg) in _pages) pg.Visible = n == name; };
+        _tabs.Select(TabDevice);
         UpdateTarget();
+    }
+
+    /// <summary>Opens the page on "This device" with this device picked (and selected, so its checks run).</summary>
+    public void ShowDevice(Device d)
+    {
+        SetTarget(d.Ip);
+        _tabs.Select(TabDevice);
+    }
+
+    /// <summary>A short result of a device tool (ports, port check), above the measurements.</summary>
+    private void Say(string text)
+    {
+        if (_tabs.Current == TabNetwork) { _output.Text = text; return; }
+        _deviceOutput.Text = text;
+        int lines = Math.Clamp(text.Split('\n').Length, 2, 10);
+        _deviceOutput.Height = lines * (_deviceOutput.Font.Height + 2) + 8;
+        _deviceOutput.Width = Math.Max(400, Width - 60);
+        _deviceOutput.Visible = true;
     }
 
     /// <summary>Ping or trace an address that the scan did not find.</summary>
@@ -144,7 +184,7 @@ internal sealed class DiagnosticsPage : Page
 
     private Task NoDevice()
     {
-        _output.Text = "Pick a device at the top first (or press \"Use the selected device\").";
+        Say("Pick a device at the top first.");
         return Task.CompletedTask;
     }
 
@@ -182,13 +222,14 @@ internal sealed class DiagnosticsPage : Page
 
     public override void Activated()
     {
-        if (_target.Text.Length == 0 && _shell.SelectedDevice is { } d) SetTarget(d.Ip);
+        // Follow the device selected in Device Discovery: its live measurements are the ones shown here.
+        if (_shell.SelectedDevice is { } d && !d.Ip.Equals(Target())) SetTarget(d.Ip);
         UpdateTarget();
         if (_findings.Items.Count == 0) RunDiagnosis();
     }
 
     /// <summary>Diagnose one device (from the device list's menu).</summary>
-    public void Diagnose(IPAddress ip) { SetTarget(ip); RunDiagnosis(); }
+    public void Diagnose(IPAddress ip) { SetTarget(ip); _tabs.Select(TabDevice); }
 
     /// <summary>The IP at the start of the device box ("192.168.1.64   Camera  DS-2CD…").</summary>
     private IPAddress? Target() =>
@@ -221,13 +262,13 @@ internal sealed class DiagnosticsPage : Page
 
     private void ShowPorts()
     {
-        if (PickedDevice() is not { } d) { _output.Text = Target() == null ? "Pick a device at the top first." : "That device was not found by the last scan: use Check a port."; return; }
+        if (PickedDevice() is not { } d) { Say(Target() == null ? "Pick a device at the top first." : "That device was not found by the last scan: use Check port."); return; }
         int[] ports;
         lock (d) ports = d.OpenPorts.OrderBy(p => p).ToArray();
         var sb = new StringBuilder($"Open ports on {d.Ip} (from the scan)\r\n\r\n");
         if (ports.Length == 0) sb.AppendLine("None found. The device may block port scans, or it was found only by its MAC address.");
         foreach (int p in ports) sb.AppendLine($"{p,6}  {PortName(p)}");
-        _output.Text = sb.ToString();
+        Say(sb.ToString().TrimEnd());
     }
 
     private static string PortName(int p) => p switch
@@ -243,14 +284,14 @@ internal sealed class DiagnosticsPage : Page
 
     private async Task CheckPortAsync()
     {
-        if (Target() is not { } ip) { _output.Text = "Pick a device at the top first."; return; }
-        if (!int.TryParse(_port.Text.Trim(), out int port) || port is < 1 or > 65535) { _output.Text = "Type a port number 1-65535."; return; }
-        _output.Text = $"Connecting to {ip}:{port}…";
+        if (Target() is not { } ip) { Say("Pick a device at the top first."); return; }
+        if (!int.TryParse(_port.Text.Trim(), out int port) || port is < 1 or > 65535) { Say("Type a port number 1-65535."); return; }
+        Say($"Connecting to {ip}:{port}…");
         var source = SourceFor(ip);
         var (open, ms, error) = await NetworkDiagnostics.TcpCheckAsync(ip, port, source, TimeSpan.FromSeconds(3), CancellationToken.None);
-        _output.Text = open
+        Say(open
             ? $"{ip}:{port} is OPEN (connected in {ms} ms{(source != null ? $" from {source}" : "")})."
-            : $"{ip}:{port} is not reachable: {error} ({ms} ms).{(source == null ? "\r\n\r\nThe laptop has no address in this device's range: start isolated mode (Network Manager)." : "")}";
+            : $"{ip}:{port} is not reachable: {error} ({ms} ms).{(source == null ? "\r\n\r\nThe laptop has no address in this device's range: start isolated mode (Network Manager)." : "")}");
     }
 
     private void ShowArp()

@@ -13,6 +13,7 @@ internal sealed class InventoryPage : Page
     private readonly Label _count = Ui.Text("", secondary: true);
 
     public override string Title => "Device Inventory";
+    public override string NavTitle => "Inventory";
     public override string Glyph => ""; // library
 
     public InventoryPage(IShell shell)

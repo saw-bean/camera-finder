@@ -51,8 +51,8 @@ Click a device in the list and the panel on the right checks it automatically.
   - grey: still checking or **still finding out what the device is**
 
   Underneath, it says **what to do** about it.
-- **Open web page**, **Log in** and **More** (ping, trace the path, copy the IP address, copy the details). **Log in**
-  asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
+- **Open web page**, **Log in** and **More** (diagnose this device, change IP, set the clock, restart, copy the IP
+  address). **Fix clock** appears only when the camera's clock is wrong. **Log in** asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
   its video, and remembered for next time.
 - **Tabs:**
   - **Overview** has one plain line for each area, each with a mark (✓, !, ✕), a sentence and what to do. **What it
@@ -63,10 +63,12 @@ Click a device in the list and the panel on the right checks it automatically.
     browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
     view doesn't need it. If the camera has several streams, pick one; the smallest starts first, which is lightest
     on the network.
+  - **Channels** (recorders only): every channel, its camera video and its recording.
   - **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
-    firmware, serial number, network settings and video streams.
-  - **Technical** has the numbers for technicians: the live bandwidth graph, the stream address, the ffmpeg check,
-    live view delay, the switch port, the path, and the full diagnosis.
+    firmware, serial number, network settings and video streams. **Copy details** copies it for a ticket.
+
+The numbers and graphs (bandwidth, stream address, delay, switch port, path, full diagnosis) are not in the panel:
+they're on the **Diagnosis** page, under **This device**. The link at the bottom of Overview goes there.
 
 Double-click a device to open its web page.
 
@@ -90,23 +92,23 @@ The ▶ button on the Browser toolbar offers the same two choices on any page.
 ### Fix a camera's clock
 
 When a camera's clock is off by a minute or more, a **Fix clock** button appears next to **Log in**. It's also under
-**More → Set the camera's clock…** and in the right-click menu. You can:
+**More → Set the camera's clock…**, right-click → **Camera ▸ Set the clock…** and Diagnosis → **Fix cameras**. You can:
 
 - **Set it to this laptop's time now.** Quick, but it can drift again.
 - **Keep it right with a time server (NTP).** Enter the recorder's address (most recorders are time servers) or the
   site's time server. The camera must be able to reach it.
 
-To set every camera at once: right-click → **Set the clocks of several cameras…**, tick the cameras and press
+To set every camera at once: right-click → **Camera ▸ Clocks of several cameras…**, tick the cameras and press
 **Set clocks**.
 
 ### Change a camera's IP address
 
-**More → Change IP address…** (or right-click → **Change IP address…**). Enter the new address, mask and gateway, or
+**More → Change IP address…** (or right-click → **Camera ▸ Change IP address…**). Enter the new address, mask and gateway, or
 choose DHCP. It uses the camera's login and ONVIF, so it works for any brand that supports ONVIF, without the maker's
 own tool. The camera moves straight away; some restart (about a minute). Camera Finder then finds it at the new
 address, adding a temporary address on the laptop if the new one is in another range.
 
-**Several cameras at once:** right-click → **Change the IP addresses of several cameras…**. Enter the first address
+**Several cameras at once:** right-click → **Camera ▸ IPs of several cameras…**. Enter the first address
 (e.g. `192.168.1.101`), mask and gateway, and press **Fill in**. Addresses already in use and the gateway are skipped.
 Double-click a new address to change it by hand. For cameras with no saved login, the login in the dialog is used.
 The result of each camera shows in the list, and cameras that failed stay ticked so you can fix their login and try
@@ -126,19 +128,31 @@ the tab says so.
 
 ## Device & Network Diagnosis
 
-One page for everything you can check or fix. Pick a device at the top (it lists what the scan found, or type an IP
-address), or leave it empty to check the network. The tools are grouped by what you want to do:
+Sidebar → **Diagnosis**. Pick a device at the top: it follows the device selected in Device Discovery, or type any IP
+address. Then pick a tab:
 
-- **Check the device**: status in plain words, live view, recorder channels, continuous ping, trace the path, check a
-  port, open ports (with what each one is), the video address (RTSP), bandwidth and numbers, all details.
-- **Fix the device**: check again (adds a temporary IP if needed), open its web page, compatibility mode, change its IP
-  address, set its clock, restart the camera, plus new IPs or clocks for several cameras at once.
-- **Check the network**: diagnose the network (cable, addresses, DHCP, IP conflicts, overlapping ranges, gateways, each
-  with what to do), speed test (iperf3), neighbours (ARP, with makers), routes, this laptop's adapters, and a report to
-  paste in a ticket.
-- **Good to know**: short tips for the usual problems on site.
+- **This device**: quick buttons (**Check again**, **Ping**, **Trace the path**, **Open ports**, **Check port**,
+  **Compatibility mode**), then its live measurements: video stream and its address, bandwidth graph, video check,
+  live view delay, switch port, network path and the full diagnosis (with events and raw data).
+- **Fix cameras**: change IP address, set the clock, restart the camera, and IPs or clocks of several cameras at once.
+- **Network**: **Diagnose the network** (cable, addresses, DHCP, IP conflicts, overlapping ranges, gateways, each
+  with what to do), speed test (iperf3), neighbours (ARP), routes, adapters, and a report to paste in a ticket.
+- **Tips**: short answers for the usual problems on site.
 
-Results show at the bottom. Right-click a device in Device Discovery → **Diagnose** to open this page with that device.
+Right-click a device → **Diagnose this device…** (or More → Diagnose this device in the panel) opens this page with
+it picked.
+
+## The sidebar
+
+- **Dashboard**
+- **Devices**: Device Discovery (scan and the device panel), Browser (device web pages), Diagnosis, Inventory (saved
+  devices and notes), History (past scans).
+- **This laptop & app**: Network Manager (isolated mode, addresses on this laptop), Settings.
+
+## The right-click menu
+
+Open web page (also HTTPS, or in your own browser) · Diagnose this device · Check again · **Camera ▸** (change IP, set
+the clock, restart, several cameras) · **Copy ▸** (IP, MAC) · Save profile / notes · Forget device.
 
 ## Devices with no IP address (found by MAC only)
 
