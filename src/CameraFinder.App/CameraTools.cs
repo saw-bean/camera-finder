@@ -137,6 +137,18 @@ internal static class CameraTools
         return result;
     }
 
+    // ---------------------------------------------------------------- restart
+
+    public static bool Restart(Form? owner, CameraTarget t, Action<string> log)
+    {
+        if (MessageBox.Show(owner, $"Restart {t.Name}?\n\nIt stops recording and streaming for about a minute while it restarts.",
+                "Restart the camera", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return false;
+        var r = Task.Run(() => OnvifAdmin.RebootAsync(t.Device.Ip, t.OnvifPort, t.Login, t.Source, CancellationToken.None)).GetAwaiter().GetResult();
+        log($"{t.Device.Ip}: restart: {r.Message}");
+        MessageBox.Show(owner, r.Message, "Restart the camera", MessageBoxButtons.OK, r.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        return r.Ok;
+    }
+
     // ---------------------------------------------------------------- one camera's clock
 
     public static bool SetClock(Form? owner, CameraTarget t, OnvifReport? onvif, Action<string> log)

@@ -1,6 +1,6 @@
 # Network troubleshooting
 
-Start with **Network Diagnostics → Run diagnosis**: it checks the points below and says what to do. This page
+Start with **Device & Network Diagnosis → Diagnose the network**: it checks the points below and says what to do. This page
 explains them in more depth.
 
 ## "Isolated mode: unavailable"

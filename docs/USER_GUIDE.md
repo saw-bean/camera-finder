@@ -22,7 +22,7 @@ port back exactly as it was.
 | **Device Inventory** | Devices you saved, with a name, type, notes, links and ports. A saved device follows its MAC when its IP changes. Export to CSV/JSON, import JSON. |
 | **Network Manager** | Every adapter's full configuration; isolated mode (start, restore, the saved original settings and every change); add an address by hand. |
 | **Browser** | Device web interfaces in tabs: back/forward/refresh/home, zoom, full screen, downloads, history. Each device gets its own browser session. |
-| **Network Diagnostics** | One-click diagnosis of link, addresses, DHCP, conflicts, overlapping ranges and gateways, with what to do; ping, TCP port check, ARP and route tables. |
+| **Device & Network Diagnosis** | Everything to check or fix a device or the network in one place: status, live view, ping, path, ports, change IP, set clock, restart, compatibility mode; network diagnosis, speed test, ARP, routes; tips for common problems. |
 | **Discovery History** | Every scan and what it found, with what is new and what is gone since the scan before. |
 | **Settings** | Candidate ranges, timeouts and concurrency, extra ports, SNMP, login reuse, browser, theme, trusted certificates, logs. |
 
@@ -70,6 +70,23 @@ Click a device in the list and the panel on the right checks it automatically.
 
 Double-click a device to open its web page.
 
+### Camera pages that ask for a plugin (webplugin.exe)
+
+Many cameras' web pages (Dahua, IndigoVision, Uniview, older Hikvision…) show **"Please click here to download and
+install the plug-in"** in their live view. That plugin is an old Internet Explorer add-on (ActiveX/NPAPI). Chrome,
+Edge and the browser in Camera Finder can't run it, so installing it does nothing there. When a page asks for it, a
+yellow bar appears in the Browser with two ways to get the video:
+
+- **▶ Watch live in Camera Finder** (best): plays the camera's video in the device panel's Live view tab, straight
+  from the camera after its login. No plugin needed.
+- **Open in compatibility mode**: opens the same page in a separate window that uses the Internet Explorer engine
+  built into Windows. There the page's own plugin can be installed once (click its download link and run it; it comes
+  from the camera), then press Refresh and the page plays video as it did in Internet Explorer. Use it when you need
+  the camera's own page features (PTZ presets, its playback). Only that device opens in this window, and only that
+  device is added to Windows' *Trusted sites* for your user so its plugin may run.
+
+The ▶ button on the Browser toolbar offers the same two choices on any page.
+
 ### Fix a camera's clock
 
 When a camera's clock is off by a minute or more, a **Fix clock** button appears next to **Log in**. It's also under
@@ -106,6 +123,22 @@ Channels with a camera that is **not being recorded** are red, and the Overview 
 example: "16 channels: 15 with a camera sending video, 14 recording. Not recording: 5 (Door)." The recorder needs ONVIF
 turned on, and its login. Recording status needs ONVIF Profile G, which most current NVRs support. If it isn't shared,
 the tab says so.
+
+## Device & Network Diagnosis
+
+One page for everything you can check or fix. Pick a device at the top (it lists what the scan found, or type an IP
+address), or leave it empty to check the network. The tools are grouped by what you want to do:
+
+- **Check the device**: status in plain words, live view, recorder channels, continuous ping, trace the path, check a
+  port, open ports (with what each one is), the video address (RTSP), bandwidth and numbers, all details.
+- **Fix the device**: check again (adds a temporary IP if needed), open its web page, compatibility mode, change its IP
+  address, set its clock, restart the camera, plus new IPs or clocks for several cameras at once.
+- **Check the network**: diagnose the network (cable, addresses, DHCP, IP conflicts, overlapping ranges, gateways, each
+  with what to do), speed test (iperf3), neighbours (ARP, with makers), routes, this laptop's adapters, and a report to
+  paste in a ticket.
+- **Good to know**: short tips for the usual problems on site.
+
+Results show at the bottom. Right-click a device in Device Discovery → **Diagnose** to open this page with that device.
 
 ## Devices with no IP address (found by MAC only)
 

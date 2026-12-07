@@ -98,6 +98,9 @@ static partial class Tests
             Assert.True(sdt.Contains("<tds:DateTimeType>Manual</tds:DateTimeType>") && sdt.Contains($"<tt:Year>{DateTime.UtcNow.Year}</tt:Year>"), sdt);
             Assert.True(sdt.Contains("<tds:DaylightSavings>true</tds:DaylightSavings>"), "keeps the camera's daylight-saving setting");
 
+            var reboot = await OnvifAdmin.RebootAsync(IPAddress.Loopback, port, login, null, CancellationToken.None);
+            Assert.True(reboot.Ok && reboot.Message.Contains("restarting"), reboot.Message);
+
             var ntp = await OnvifAdmin.SetClockAsync(IPAddress.Loopback, port, login, null, ClockChange.FromServer("10.1.5.2"), CancellationToken.None);
             Assert.True(ntp.Ok, ntp.Message);
             lock (seen) Assert.True(seen.Any(x => x.Contains("<tt:IPv4Address>10.1.5.2</tt:IPv4Address>")), "NTP server sent");

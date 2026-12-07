@@ -191,11 +191,12 @@ internal sealed class DevicePanel : Panel
         _moreMenu.Items.Add(new ToolStripSeparator());
         var changeIp = (ToolStripMenuItem)_moreMenu.Items.Add("Change IP address…", null, (_, _) => ChangeAddress());
         var setClock = (ToolStripMenuItem)_moreMenu.Items.Add("Set the camera's clock…", null, (_, _) => SetClock());
+        var restart = (ToolStripMenuItem)_moreMenu.Items.Add("Restart the camera…", null, (_, _) => Restart());
         _moreMenu.Opening += (_, _) =>
         {
             bool onvif = _snapshot?.Onvif?.Answered == true;
-            changeIp.Enabled = setClock.Enabled = onvif;
-            changeIp.ToolTipText = setClock.ToolTipText = onvif ? null : "Needs a camera that answers over ONVIF (wait for the check to finish).";
+            changeIp.Enabled = setClock.Enabled = restart.Enabled = onvif;
+            changeIp.ToolTipText = setClock.ToolTipText = restart.ToolTipText = onvif ? null : "Needs a camera that answers over ONVIF (wait for the check to finish).";
         };
         _fixClock.Click += (_, _) => SetClock();
         _more.Click += (_, _) => _moreMenu.Show(_more, new Point(0, _more.Height));
@@ -868,6 +869,12 @@ internal sealed class DevicePanel : Panel
     {
         if (Target() is not { } t || _tools is not { } tools) return;
         if (CameraTools.SetClock(FindForm(), t, _snapshot?.Onvif, tools.Log)) Start(); // check again: the clock line turns green
+    }
+
+    public void Restart()
+    {
+        if (Target() is not { } t || _tools is not { } tools) return;
+        if (CameraTools.Restart(FindForm(), t, tools.Log)) _vstate.Phase = VideoPhase.NotStarted;
     }
 
     // ---------- Recorder channels ----------

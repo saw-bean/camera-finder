@@ -19,7 +19,16 @@ internal sealed class BrowserPage : Page
     private readonly FluentButton _back = IconButton("", "Back"), _forward = IconButton("", "Forward"), _reload = IconButton("", "Refresh"),
         _home = IconButton("", "Home (the device's start page)"), _newTab = IconButton("", "New tab"), _close = IconButton("", "Close tab"),
         _zoomOut = IconButton("", "Zoom out"), _zoomIn = IconButton("", "Zoom in"), _full = IconButton("", "Full screen (Esc to leave)"),
-        _external = IconButton("", "Open in your default browser"), _clear = IconButton("", "Clear this device's cookies and logins");
+        _external = IconButton("", "Open in your default browser"), _clear = IconButton("", "Clear this device's cookies and logins"),
+        _video = IconButton("\uE714", "Video: watch it in Camera Finder, or open the page in compatibility mode for an old plugin");
+    // Shown when a camera page wants an old video plugin (ActiveX/NPAPI), which no modern browser can run.
+    private readonly Panel _pluginBar = new() { Dock = DockStyle.Top, Height = 0, Padding = new Padding(10, 6, 10, 6) };
+    private readonly Label _pluginText = new() { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+        Text = "This camera's page wants its old video plugin. Modern browsers (this one too) can't run it, so installing it here won't help." };
+    private readonly FluentButton _watchLive = Ui.Btn("▶ Watch live in Camera Finder", primary: true, minWidth: 210);
+    private readonly FluentButton _compat = Ui.Btn("Open in compatibility mode", minWidth: 190);
+    private readonly FluentButton _pluginClose = Ui.Btn("✕", minWidth: 36);
+    private readonly ContextMenuStrip _videoMenu = new();
     private readonly Label _zoom = new() { AutoSize = true, Margin = new Padding(4, 9, 4, 0), Tag = "secondary", Text = "100%" };
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 3, Style = ProgressBarStyle.Marquee, Visible = false };
     private readonly Panel _certBar = new() { Dock = DockStyle.Top, Height = 0, Padding = new Padding(10, 6, 10, 6) };
@@ -64,7 +73,7 @@ internal sealed class BrowserPage : Page
         var left = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         left.Controls.AddRange(new Control[] { _back, _forward, _reload, _home });
         var right = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _zoomOut, _zoom, _zoomIn, _full, _external, _clear, _newTab, _close });
+        right.Controls.AddRange(new Control[] { _video, _zoomOut, _zoom, _zoomIn, _full, _external, _clear, _newTab, _close });
         bar.Controls.Add(left, 0, 0);
         bar.Controls.Add(_address, 1, 0);
         bar.Controls.Add(right, 2, 0);
@@ -73,6 +82,16 @@ internal sealed class BrowserPage : Page
         certButtons.Controls.AddRange(new Control[] { _trust, _dismiss });
         _certBar.Controls.Add(_certText);
         _certBar.Controls.Add(certButtons);
+        var pluginButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false };
+        pluginButtons.Controls.AddRange(new Control[] { _watchLive, _compat, _pluginClose });
+        _pluginBar.Controls.Add(_pluginText);
+        _pluginBar.Controls.Add(pluginButtons);
+        _watchLive.Click += async (_, _) => await WatchLiveAsync();
+        _compat.Click += (_, _) => OpenCompatibility();
+        _pluginClose.Click += (_, _) => _pluginBar.Height = 0;
+        _videoMenu.Items.Add("Watch live in Camera Finder (no plugin needed)", null, async (_, _) => await WatchLiveAsync());
+        _videoMenu.Items.Add("Open this page in compatibility mode (for the camera's old plugin)", null, (_, _) => OpenCompatibility());
+        _video.Click += (_, _) => _videoMenu.Show(_video, new Point(0, _video.Height));
 
         _empty.Text = Available
             ? "Open a device from Device Discovery or the Inventory, or type an address above (for example 192.168.1.64)."
@@ -85,6 +104,7 @@ internal sealed class BrowserPage : Page
         Controls.Add(content);
         Controls.Add(_downloads);
         Controls.Add(_certBar);
+        Controls.Add(_pluginBar);
         Controls.Add(_progress);
         Controls.Add(bar);
 
@@ -100,7 +120,7 @@ internal sealed class BrowserPage : Page
         _full.Click += (_, _) => ToggleFullScreen();
         _external.Click += (_, _) => { if (Current?.Source is { } u) MainForm.OpenExternal(u.ToString()); };
         _clear.Click += async (_, _) => await ClearDeviceDataAsync();
-        _tabs.SelectedIndexChanged += (_, _) => UpdateBar();
+        _tabs.SelectedIndexChanged += (_, _) => { _pluginBar.Height = 0; UpdateBar(); };
         _trust.Click += (_, _) => TrustPending();
         _dismiss.Click += (_, _) => HideCertBar();
         UpdateBar();
@@ -188,10 +208,11 @@ internal sealed class BrowserPage : Page
             if (e.IsSuccess)
             {
                 try { _shell.Services.Store.AddVisit(core.Source, core.DocumentTitle); } catch { }
+                _ = DetectPluginAsync(core, page);
             }
             else if (e.WebErrorStatus is not (CoreWebView2WebErrorStatus.OperationCanceled or CoreWebView2WebErrorStatus.Unknown)
                      && !IsCertError(e.WebErrorStatus))
-                _shell.Log($"{core.Source}: page did not load ({e.WebErrorStatus}). Check isolated mode and the device in Diagnostics.");
+                _shell.Log($"{core.Source}: page did not load ({e.WebErrorStatus}). Check isolated mode and the device in Device & Network Diagnosis.");
             UpdateBar();
         };
         core.SourceChanged += (_, _) => { if (page == _tabs.SelectedTab) UpdateBar(); };
@@ -216,6 +237,7 @@ internal sealed class BrowserPage : Page
         core.DownloadStarting += (_, e) =>
         {
             string name = Path.GetFileName(e.ResultFilePath);
+            if (LooksLikePlugin(name) && page == _tabs.SelectedTab) ShowPluginBar();
             _downloads.Height = 90;
             int index = _downloads.Items.Add($"⬇ {name} - downloading…");
             e.DownloadOperation.StateChanged += (_, _) =>
@@ -230,6 +252,78 @@ internal sealed class BrowserPage : Page
             };
         };
         core.ServerCertificateErrorDetected += (_, e) => OnCertificateError(core, e);
+    }
+
+    // ------------------------------------------------------------------ pages that want an old video plugin
+
+    /// <summary>webplugin.exe, WebComponents.exe, LocalServiceComponents.exe, *.cab, *.ocx…</summary>
+    internal static bool LooksLikePlugin(string fileName) =>
+        System.Text.RegularExpressions.Regex.IsMatch(fileName,
+            @"plug-?in|webcomponent|localservice|activex|npapi|\.cab$|\.ocx$|player.*\.(exe|msi)$|codec.*\.(exe|msi)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    // Looks at the page text (and same-site frames) for "download/install the plug-in".
+    private const string PluginScript = """
+        (() => {
+          const texts = [];
+          const walk = (doc) => {
+            try {
+              texts.push((doc.body && doc.body.innerText) || '');
+              for (const a of doc.querySelectorAll('a[href]')) texts.push(a.getAttribute('href') || '');
+              for (const f of doc.querySelectorAll('iframe,frame')) { try { walk(f.contentDocument); } catch (e) {} }
+            } catch (e) {}
+          };
+          walk(document);
+          const t = texts.join(' ').toLowerCase();
+          return /(download|install)[^.\n]{0,60}plug-?in|plug-?in[^.\n]{0,60}(download|install)|webplugin|webcomponents|localservicecomponents|activex/.test(t);
+        })()
+        """;
+
+    private async Task DetectPluginAsync(CoreWebView2 core, TabPage page)
+    {
+        // Camera pages build their player late: look now and again a few seconds later.
+        foreach (int wait in new[] { 300, 3000 })
+        {
+            await Task.Delay(wait);
+            try
+            {
+                if (page != _tabs.SelectedTab) return;
+                if (await core.ExecuteScriptAsync(PluginScript) == "true") { ShowPluginBar(); return; }
+            }
+            catch (Exception) { return; } // tab closed or page gone
+        }
+    }
+
+    private void ShowPluginBar()
+    {
+        if (_pluginBar.Height > 0) return;
+        _pluginBar.Height = 46;
+        _pluginBar.BackColor = Theme.Dark ? Color.FromArgb(58, 50, 20) : Color.FromArgb(255, 244, 206);
+        _pluginText.ForeColor = Theme.Text;
+    }
+
+    private Device? PageDevice()
+    {
+        if (_tabs.SelectedTab?.Tag is TabInfo { Device: { } d }) return d;
+        if (Current?.Source is { } u && System.Net.IPAddress.TryParse(u.Host, out var ip))
+            return _shell.ScannedDevices.FirstOrDefault(x => x.Ip.Equals(ip));
+        return null;
+    }
+
+    private async Task WatchLiveAsync()
+    {
+        if (PageDevice() is not { } d)
+        {
+            MessageBox.Show(FindForm(), "Scan the network first (Device Discovery), so Camera Finder knows this camera and its video address.",
+                "Watch live", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        await _shell.RunDeviceToolAsync(d, DeviceTool.LiveView);
+    }
+
+    private void OpenCompatibility()
+    {
+        if (Current?.Source is { } u && (u.Scheme == "http" || u.Scheme == "https")) _shell.OpenCompatibility(u.ToString());
     }
 
     private static bool IsCertError(CoreWebView2WebErrorStatus s) => s is CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect

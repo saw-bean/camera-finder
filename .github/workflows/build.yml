@@ -90,6 +90,10 @@ jobs:
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:Version=${{ steps.ver.outputs.version }} -o publish
 
+      - name: Compatibility-mode helper (32-bit, .NET Framework 4.8, Internet Explorer engine for old camera plugins)
+        run: >
+          dotnet build src/CameraFinder.Legacy -c Release -p:Version=${{ steps.ver.outputs.version }} -o publish/legacy
+
       - name: Network service from the published exe (install, run, refuse other programs, stop, remove)
         shell: pwsh
         run: |
@@ -144,7 +148,7 @@ jobs:
           endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
-          files: ${{ github.workspace }}\publish\CameraFinder.exe
+          files: ${{ github.workspace }}\publish\CameraFinder.exe,${{ github.workspace }}\publish\legacy\CameraFinder.Legacy.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -157,7 +161,7 @@ jobs:
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:SIGNING_CERT))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
-          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_PASSWORD publish\CameraFinder.exe
+          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_PASSWORD publish\CameraFinder.exe publish\legacy\CameraFinder.Legacy.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item "$env:RUNNER_TEMP\cert.pfx"
 
