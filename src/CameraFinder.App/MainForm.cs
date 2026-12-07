@@ -31,6 +31,19 @@ internal interface IShell
     void Select(Device device);
     /// <summary>Edit (and save) the inventory profile of a device.</summary>
     void EditProfile(Device device);
+    /// <summary>Runs one of the device tools (Diagnosis page, browser bar).</summary>
+    Task RunDeviceToolAsync(Device device, DeviceTool tool);
+    /// <summary>Several cameras at once: new addresses, or clocks.</summary>
+    Task BatchCamerasAsync(bool clocks);
+    /// <summary>Opens a device page in compatibility mode (Internet Explorer engine, for old camera plugins).</summary>
+    void OpenCompatibility(string url);
+}
+
+/// <summary>What the Diagnosis page (and the browser) can do to a device.</summary>
+internal enum DeviceTool
+{
+    Overview, LiveView, Channels, Technical, Details, Ping, Trace, RtspInfo, WebPage, Compatibility,
+    ChangeAddress, SetClock, Restart, Reconnect,
 }
 
 /// <summary>
@@ -156,6 +169,57 @@ internal sealed class MainForm : Form, IShell
     void IShell.Log(string message) => AppendLog(message);
     Task IShell.ScanAsync() { ShowPage(_discovery); if (_scan.Enabled) { _scanUi = ScanAsync(); return _scanUi; } return Task.CompletedTask; }
     void IShell.Select(Device device) { ShowPage(_discovery); SelectRow(device); }
+
+    async Task IShell.RunDeviceToolAsync(Device d, DeviceTool tool)
+    {
+        void Show(string tab) { ShowPage(_discovery); SelectRow(d); _panel.ShowTab(tab); }
+        switch (tool)
+        {
+            case DeviceTool.Overview: Show("Overview"); break;
+            case DeviceTool.LiveView: Show("Live view"); break;
+            case DeviceTool.Channels: Show("Channels"); break;
+            case DeviceTool.Technical: Show("Technical"); break;
+            case DeviceTool.Details: new DeviceDetailsWindow(d, _profiles.GetValueOrDefault(ProfileKey(d)), this).Show(this); break;
+            case DeviceTool.Ping: SelectRow(d); await PingSelectedAsync(); break;
+            case DeviceTool.Trace: SelectRow(d); await TraceSelectedAsync(); break;
+            case DeviceTool.RtspInfo: ShowRtspInfo(d); break;
+            case DeviceTool.WebPage: SelectRow(d); await OpenSelectedAsync(); break;
+            case DeviceTool.Compatibility: ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/"); break;
+            case DeviceTool.Reconnect: await TryReconnectAsync(d); break;
+            case DeviceTool.ChangeAddress or DeviceTool.SetClock or DeviceTool.Restart:
+            {
+                if (_panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
+                var t = new CameraTarget(d, DevicePanel.PickLogin(d, tools, LoginService.Onvif), tools.SourceFor(d.Ip));
+                if (tool == DeviceTool.ChangeAddress)
+                {
+                    if (CameraTools.ChangeAddress(this, t, null, AppendLog) is { } moved) await DeviceMovedAsync(d, moved, select: true);
+                }
+                else if (tool == DeviceTool.SetClock) CameraTools.SetClock(this, t, null, AppendLog);
+                else CameraTools.Restart(this, t, AppendLog);
+                break;
+            }
+        }
+    }
+
+    Task IShell.BatchCamerasAsync(bool clocks) => BatchCamerasAsync(clocks);
+
+    void IShell.OpenCompatibility(string url)
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "legacy", "CameraFinder.Legacy.exe");
+        if (!File.Exists(exe))
+        {
+            MessageBox.Show(this, "Compatibility mode is not installed. Reinstall Camera Finder to get it.", "Camera Finder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+            psi.ArgumentList.Add(url);
+            Process.Start(psi);
+            AppendLog($"Opened {url} in compatibility mode (Internet Explorer engine, for the camera's own video plugin).");
+        }
+        catch (Exception ex) { AppendLog("Compatibility mode did not start: " + ex.Message); }
+    }
     void IShell.EditProfile(Device device) => EditProfile(device);
 
     public void ShowPage(Page page) => _nav.Select(page);
@@ -330,13 +394,14 @@ internal sealed class MainForm : Form, IShell
             new ToolStripSeparator(),
             Item("Save device profile / notes…", d => { EditProfile(d); return Task.CompletedTask; }),
             Item("Reconnect (check again)", ReconnectAsync),
-            Item("Diagnose", d => { ShowPage(_diagnostics); _diagnostics.Diagnose(d.Ip); return Task.CompletedTask; }),
+            Item("Diagnose (Device & Network Diagnosis)", d => { ShowPage(_diagnostics); _diagnostics.Diagnose(d.Ip); return Task.CompletedTask; }),
             Item("Forget device", d => { ForgetDevice(d); return Task.CompletedTask; }),
         });
         // Cameras over ONVIF: this one (through the device panel, which has its login), or several at once.
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item("Change IP address…", _ => { _panel.ChangeAddress(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
         _menu.Items.Add(Item("Set the camera's clock…", _ => { _panel.SetClock(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
+        _menu.Items.Add(Item("Restart the camera…", _ => { _panel.Restart(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
         _menu.Items.Add(new ToolStripMenuItem("Change the IP addresses of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: false)));
         _menu.Items.Add(new ToolStripMenuItem("Set the clocks of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: true)));
         // Devices with no IP (heard only by MAC, asking for an address): their own two actions.
@@ -982,7 +1047,7 @@ internal sealed class MainForm : Form, IShell
     }
 
     /// <summary>Several cameras: new addresses in order, or all clocks set to this laptop's time.</summary>
-    private async Task BatchCamerasAsync(bool clocks)
+    internal async Task BatchCamerasAsync(bool clocks)
     {
         if (_engine == null || _panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
         var cams = _engine.Devices.Where(d => d.Kind == DeviceKind.Camera && d.Category != DeviceCategory.Recorder).ToList();

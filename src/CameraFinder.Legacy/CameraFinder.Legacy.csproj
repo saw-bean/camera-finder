@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compatibility mode for device pages that need an old browser plugin (ActiveX), e.g. camera live views that ask
+    for "webplugin.exe". Modern browsers (and WebView2) cannot run those plugins; the Internet Explorer engine that is
+    still part of Windows can. 32-bit, because those plugins are 32-bit. .NET Framework 4.8 is part of Windows 10/11,
+    so this is a small exe with nothing to install.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CameraFinder.Legacy</AssemblyName>
+    <RootNamespace>CameraFinder.Legacy</RootNamespace>
+    <ApplicationIcon>..\CameraFinder.App\app.ico</ApplicationIcon>
+    <Product>Camera Finder</Product>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+</Project>

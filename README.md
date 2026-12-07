@@ -17,7 +17,7 @@ It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it
 | **Device Inventory** | Saved devices with names, types, notes, links and ports (SQLite). Follows a device by MAC when its IP changes. CSV/JSON export, JSON import. |
 | **Network Manager** | Every adapter's full configuration; isolated mode with the saved original settings and every change; add an address by hand (with conflict checks). |
 | **Browser** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. |
-| **Network Diagnostics** | Link, DHCP, duplicate IPs, subnet mismatch, overlapping ranges, gateway conflicts - each with what to do; ping, TCP check, ARP and route tables. |
+| **Device & Network Diagnosis** | Check or fix a device (status, live view, ping, path, ports, change IP, clock, restart, compatibility mode for old camera plugins) and the network (link, DHCP, duplicate IPs, subnet mismatch, gateways, speed test, ARP, routes), with tips. |
 | **Discovery History** | Every scan, and what is new or gone since the one before. |
 | **Settings** | Candidate ranges, timeouts, concurrency, extra ports, SNMP, logins, theme, trusted certificates. |
 

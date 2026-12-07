@@ -184,6 +184,19 @@ public static class OnvifAdmin
     public static bool RebootNeeded(XDocument doc) =>
         OnvifClient.Bool(doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "RebootNeeded")) == true;
 
+    // ---------- Restart ----------
+
+    /// <summary>Restarts the camera (ONVIF SystemReboot). It is gone for about a minute.</summary>
+    public static async Task<OnvifChangeResult> RebootAsync(IPAddress camera, int port, Credentials? login, IPAddress? source, CancellationToken ct)
+    {
+        using var s = await OpenAsync(camera, port, login, source, ct);
+        if (s == null) return new(false, "The camera does not answer over ONVIF.");
+        var r = await s.Call(OnvifClient.Device("SystemReboot"), ct);
+        if (r.NoReply) return new(true, "Sent. The camera stopped answering, which usually means it is restarting.", Unconfirmed: true);
+        if (r.Doc == null) return new(false, Refused(r, "restart"));
+        return new(true, "The camera is restarting. It will be back in about a minute.", RebootNeeded: true);
+    }
+
     // ---------- Clock ----------
 
     public static async Task<OnvifChangeResult> SetClockAsync(IPAddress camera, int port, Credentials? login, IPAddress? source,
