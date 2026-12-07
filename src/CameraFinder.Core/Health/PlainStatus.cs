@@ -262,11 +262,11 @@ public static class PlainStatus
         VideoPhase.NeedsLogin => new("Video", StatusLevel.Attention, "Waiting for the camera's login to show video.", "Press \"Log in\"."),
         VideoPhase.LoginRefused => new("Video", StatusLevel.Problem, "No video: the camera refused the login.", "Press \"Log in\" and enter the right user name and password."),
         VideoPhase.NotFound => new("Video", StatusLevel.Problem, "Could not find the camera's video stream.",
-            "Open the camera's web page and look for its RTSP or stream address (often under Network), then enter it in the Video tab."),
+            "Open the camera's web page and look for its RTSP or stream address (often under Network), then enter it in Diagnosis (Video stream)."),
         VideoPhase.NoRtsp => new("Video", StatusLevel.Problem, "The camera does not offer video to other programs (RTSP is off or on another port).",
             "Open the camera's web page and turn RTSP on (usually under Network or Advanced)."),
         VideoPhase.Failed => new("Video", StatusLevel.Problem, "The video did not open" + (v.Detail is { Length: > 0 } d ? $" ({d})." : "."),
-            "Check the stream address in the Video tab, or try the camera's web page."),
+            "Check the stream address in Diagnosis, or try the camera's web page."),
         VideoPhase.NotCamera => new("Video", StatusLevel.Info, "Not a camera, so there is no video to check."),
         _ => new("Video", StatusLevel.Checking, "Video not checked yet…"),
     };

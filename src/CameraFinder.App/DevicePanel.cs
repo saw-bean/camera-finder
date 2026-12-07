@@ -48,6 +48,11 @@ internal sealed class DevicePanel : Panel
     public event Action<Device>? OpenWebPage;
     public event Action<Device, IPAddress?>? PingRequested;
     public event Action<Device, IPAddress?>? TraceRequested;
+    /// <summary>"Diagnose this device": open the Diagnosis page with it.</summary>
+    public event Action<Device>? DiagnoseRequested;
+    /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
+    /// path, diagnosis text). Shown on the Diagnosis page, not in the panel.</summary>
+    public Control DeviceMeasurements { get; private set; } = null!;
     /// <summary>The camera took a new address (Change IP address): find it there.</summary>
     public event Action<Device, IPAddress>? AddressChanged;
 
@@ -68,6 +73,8 @@ internal sealed class DevicePanel : Panel
     private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(64, 32) };
     private readonly FluentButton _more = new() { Text = "More ▾", MinimumSize = new Size(70, 32) };
     private readonly ContextMenuStrip _moreMenu = new();
+    private readonly FluentButton _copyDetails = new() { Text = "Copy details", MinimumSize = new Size(100, 30) };
+    private readonly Label _measureTitle = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 6), Text = "Select a device to see its live measurements." };
     private readonly FluentButton _fixClock = new() { Text = "Fix clock", MinimumSize = new Size(80, 32), Visible = false };
 
     // Recorders: every channel, whether its camera sends video and whether it is recorded.
@@ -88,11 +95,12 @@ internal sealed class DevicePanel : Panel
     private bool _checking;
     private bool _isCamera;
     private readonly TextBox _details = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, WordWrap = false };
-    // Tabs: Overview (plain words), Live view (cameras), Details, Technical (numbers, graphs, diagnosis).
+    // Tabs: Overview (plain words), Live view (cameras), Channels (recorders), Details. The numbers, graphs and the
+    // full diagnosis are not here but on the Diagnosis page (DeviceMeasurements).
     private readonly TabStrip _tabStrip = new();
     private readonly Dictionary<string, Control> _pages = new();
     private static string _lastTab = TabOverview;
-    private const string TabOverview = "Overview", TabLive = "Live view", TabDetails = "Details", TabTechnical = "Technical";
+    private const string TabOverview = "Overview", TabLive = "Live view", TabDetails = "Details";
 
     // Live view: the camera's picture, played by ffmpeg (no browser plugin needed).
     private readonly PictureBox _liveBox = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Height = 250, Margin = new Padding(0, 8, 0, 6) };
@@ -180,18 +188,14 @@ internal sealed class DevicePanel : Panel
     {
         Dock = DockStyle.Fill;
         var buttons = Flow(_open, _loginBtn, _fixClock, _more);
-        foreach (var (text, act) in new (string, Action)[]
-        {
-            ("Ping", () => { if (_device != null) PingRequested?.Invoke(_device, _reach?.Source); }),
-            ("Trace the path", () => { if (_device != null) TraceRequested?.Invoke(_device, _reach?.Source); }),
-            ("Copy IP address", () => { if (_device != null) Ui.Copy(_device.Ip.ToString()); }),
-            ("Copy details", () => { UpdateDetails(force: true); Ui.Copy(_details.Text); }),
-        })
-            _moreMenu.Items.Add(text, null, (_, _) => act());
+        // Few, plain choices; everything else is on the Diagnosis page.
+        _moreMenu.Items.Add("Diagnose this device…", null, (_, _) => { if (_device != null) DiagnoseRequested?.Invoke(_device); });
         _moreMenu.Items.Add(new ToolStripSeparator());
         var changeIp = (ToolStripMenuItem)_moreMenu.Items.Add("Change IP address…", null, (_, _) => ChangeAddress());
         var setClock = (ToolStripMenuItem)_moreMenu.Items.Add("Set the camera's clock…", null, (_, _) => SetClock());
         var restart = (ToolStripMenuItem)_moreMenu.Items.Add("Restart the camera…", null, (_, _) => Restart());
+        _moreMenu.Items.Add(new ToolStripSeparator());
+        _moreMenu.Items.Add("Copy IP address", null, (_, _) => { if (_device != null) Ui.Copy(_device.Ip.ToString()); });
         _moreMenu.Opening += (_, _) =>
         {
             bool onvif = _snapshot?.Onvif?.Answered == true;
@@ -227,16 +231,21 @@ internal sealed class DevicePanel : Panel
             _pages[name] = scroll;
             _tabStrip.Add(name);
         }
-        Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList));
+        var toDiagnosis = new LinkLabel { Text = "Numbers, graphs and more checks: Diagnosis →", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        toDiagnosis.LinkClicked += (_, _) => { if (_device != null) DiagnoseRequested?.Invoke(_device); };
+        Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList, toDiagnosis));
         Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveStream), _liveNote));
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
-        Page(TabDetails, Stack(new Padding(16, 10, 16, 10), fillLast: false, _details));
+        _copyDetails.Click += (_, _) => { UpdateDetails(force: true); Ui.Copy(_details.Text); };
+        Page(TabDetails, Stack(new Padding(16, 10, 16, 10), fillLast: false, _copyDetails, _details));
         _channelsAgain.Click += (_, _) => _ = CheckRecorderAsync();
-        Page(TabTechnical, Stack(new Padding(16, 6, 16, 10), fillLast: false,
-            bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video, _delayTitle, _delay, _flash,
+        var measurements = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
+        measurements.Controls.Add(Stack(new Padding(4, 6, 16, 10), fillLast: false,
+            _measureTitle, bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video, _delayTitle, _delay, _flash,
             _portTitle, _portKbps, _port, _snmpRow, _portGraph, _pathTitle, _path,
             _diagTitle, views, _output));
+        DeviceMeasurements = measurements;
         foreach (var pg in _pages.Values) Controls.Add(pg);
         Controls.Add(top);
         _tabStrip.Selected += name =>
@@ -358,6 +367,7 @@ internal sealed class DevicePanel : Panel
         _graph.BackColor = Theme.Card;
         if (Theme.Icons != null) { _again.Font = Theme.Icons; _again.Text = "\uE72C"; } // Refresh icon
         _banner.ApplyTheme();
+        _measureTitle.Font = Theme.Subtitle;
         _tabStrip.Invalidate();
         _liveNote.ForeColor = Theme.TextSecondary;
         _details.Font = Theme.Mono;
@@ -426,6 +436,7 @@ internal sealed class DevicePanel : Panel
         _subtitle.Text = string.Join("  ·  ", new[] { d.CategoryText is { Length: > 0 } c && c != "Unknown" ? c : null, d.Vendor, d.Ip.ToString() }
             .Where(x => !string.IsNullOrWhiteSpace(x)));
         _open.Enabled = true;
+        _measureTitle.Text = $"Live measurements of {(string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description + " (" + d.Ip + ")")}";
         bool camera = _isCamera || d.Kind == DeviceKind.Camera;
         _tabStrip.SetVisible(TabLive, camera);
         _tabStrip.SetVisible(TabChannels, d.Category == DeviceCategory.Recorder);
@@ -475,6 +486,7 @@ internal sealed class DevicePanel : Panel
         foreach (var b in new[] { _open, _again, _loginBtn, _more }) b.Enabled = false;
         _tabStrip.Visible = false;
         foreach (var pg in _pages.Values) pg.Visible = false;
+        _measureTitle.Text = "Select a device to see its live measurements.";
         ResetSections();
         _output.Text = "";
     }
@@ -969,7 +981,7 @@ internal sealed class DevicePanel : Panel
             _liveNote.Text = _vstate.Phase switch
             {
                 VideoPhase.NeedsLogin or VideoPhase.LoginRefused => "The camera needs its login to show video. Press Log in.",
-                VideoPhase.NotFound or VideoPhase.NoRtsp or VideoPhase.Failed => "The video stream was not found, so there is nothing to play. See the Technical tab.",
+                VideoPhase.NotFound or VideoPhase.NoRtsp or VideoPhase.Failed => "The video stream was not found, so there is nothing to play. Its address can be entered in Diagnosis.",
                 _ => "Waiting for the camera's video address… It starts by itself.",
             };
             _livePlay.Text = "Play";

@@ -37,6 +37,10 @@ internal interface IShell
     Task BatchCamerasAsync(bool clocks);
     /// <summary>Opens a device page in compatibility mode (Internet Explorer engine, for old camera plugins).</summary>
     void OpenCompatibility(string url);
+    /// <summary>Selects a device in Device Discovery without leaving the current page (its checks start).</summary>
+    void SelectQuietly(Device device);
+    /// <summary>The selected device's live measurements and full diagnosis (shown on the Diagnosis page).</summary>
+    Control DeviceMeasurements { get; }
 }
 
 /// <summary>What the Diagnosis page (and the browser) can do to a device.</summary>
@@ -169,6 +173,8 @@ internal sealed class MainForm : Form, IShell
     void IShell.Log(string message) => AppendLog(message);
     Task IShell.ScanAsync() { ShowPage(_discovery); if (_scan.Enabled) { _scanUi = ScanAsync(); return _scanUi; } return Task.CompletedTask; }
     void IShell.Select(Device device) { ShowPage(_discovery); SelectRow(device); }
+    void IShell.SelectQuietly(Device device) => SelectRow(device);
+    Control IShell.DeviceMeasurements => _panel.DeviceMeasurements;
 
     async Task IShell.RunDeviceToolAsync(Device d, DeviceTool tool)
     {
@@ -178,7 +184,7 @@ internal sealed class MainForm : Form, IShell
             case DeviceTool.Overview: Show("Overview"); break;
             case DeviceTool.LiveView: Show("Live view"); break;
             case DeviceTool.Channels: Show("Channels"); break;
-            case DeviceTool.Technical: Show("Technical"); break;
+            case DeviceTool.Technical: SelectRow(d); ShowPage(_diagnostics); _diagnostics.ShowDevice(d); break;
             case DeviceTool.Details: new DeviceDetailsWindow(d, _profiles.GetValueOrDefault(ProfileKey(d)), this).Show(this); break;
             case DeviceTool.Ping: SelectRow(d); await PingSelectedAsync(); break;
             case DeviceTool.Trace: SelectRow(d); await TraceSelectedAsync(); break;
@@ -344,11 +350,17 @@ internal sealed class MainForm : Form, IShell
         statusStrip.Items.Add(_progress);
         _progress.Visible = false;
 
-        foreach (Page p in new Page[] { _dashboard, _discovery, _inventory, _networkPage, _browser, _diagnostics, _history, _settings })
+        // Sidebar: the device work first, then the laptop and the app.
+        foreach (var (p, group) in new (Page, string?)[]
+        {
+            (_dashboard, null),
+            (_discovery, "Devices"), (_browser, null), (_diagnostics, null), (_inventory, null), (_history, null),
+            (_networkPage, "This laptop & app"), (_settings, null),
+        })
         {
             p.Visible = false;
             _host.Controls.Add(p);
-            _nav.Add(p);
+            _nav.Add(p, group);
         }
         _nav.Selected += OnPageSelected;
 
@@ -381,29 +393,37 @@ internal sealed class MainForm : Form, IShell
             item.Tag = enabled;
             return item;
         }
+        // Short and plain: open, diagnose, camera changes (one submenu), copy, profile.
+        var camera = new ToolStripMenuItem("Camera") { Tag = (Func<Device, bool>)(d => d.Kind == DeviceKind.Camera) };
+        camera.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            new ToolStripMenuItem("Change IP address…", null, (_, _) => _panel.ChangeAddress()),
+            new ToolStripMenuItem("Set the clock…", null, (_, _) => _panel.SetClock()),
+            new ToolStripMenuItem("Restart…", null, (_, _) => _panel.Restart()),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("IPs of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: false)),
+            new ToolStripMenuItem("Clocks of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: true)),
+        });
+        var copy = new ToolStripMenuItem("Copy");
+        copy.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            new ToolStripMenuItem("IP address", null, (_, _) => { if (Selected() is { } d) Ui.Copy(d.Ip.ToString()); }),
+            new ToolStripMenuItem("MAC address", null, (_, _) => { if (Selected()?.Mac is { } m) Ui.Copy(m); }),
+        });
         _menu.Items.AddRange(new ToolStripItem[]
         {
-            Item("Open web interface", _ => OpenSelectedAsync()),
-            Item("Open HTTPS interface", d => OpenSelectedAsync(https: true), d => d.OpenPorts.Contains(443) || d.OpenPorts.Contains(8443)),
-            Item("Open in external browser", d => OpenSelectedAsync(external: true)),
-            Item("RTSP information", d => { ShowRtspInfo(d); return Task.CompletedTask; }, d => d.OpenPorts.Contains(554)),
+            Item("Open web page", _ => OpenSelectedAsync()),
+            Item("Open web page (HTTPS)", d => OpenSelectedAsync(https: true), d => d.OpenPorts.Contains(443) || d.OpenPorts.Contains(8443)),
+            Item("Open in my browser", d => OpenSelectedAsync(external: true)),
             new ToolStripSeparator(),
-            Item("Copy IP address", d => { Ui.Copy(d.Ip.ToString()); return Task.CompletedTask; }),
-            Item("Copy MAC address", d => { Ui.Copy(d.Mac ?? ""); return Task.CompletedTask; }, d => d.Mac != null),
-            Item("View details", d => { new DeviceDetailsWindow(d, _profiles.GetValueOrDefault(ProfileKey(d)), this).Show(this); return Task.CompletedTask; }),
+            Item("Diagnose this device…", d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); return Task.CompletedTask; }),
+            Item("Check again", ReconnectAsync),
+            camera,
             new ToolStripSeparator(),
-            Item("Save device profile / notes…", d => { EditProfile(d); return Task.CompletedTask; }),
-            Item("Reconnect (check again)", ReconnectAsync),
-            Item("Diagnose (Device & Network Diagnosis)", d => { ShowPage(_diagnostics); _diagnostics.Diagnose(d.Ip); return Task.CompletedTask; }),
+            copy,
+            Item("Save profile / notes…", d => { EditProfile(d); return Task.CompletedTask; }),
             Item("Forget device", d => { ForgetDevice(d); return Task.CompletedTask; }),
         });
-        // Cameras over ONVIF: this one (through the device panel, which has its login), or several at once.
-        _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(Item("Change IP address…", _ => { _panel.ChangeAddress(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
-        _menu.Items.Add(Item("Set the camera's clock…", _ => { _panel.SetClock(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
-        _menu.Items.Add(Item("Restart the camera…", _ => { _panel.Restart(); return Task.CompletedTask; }, d => d.Kind == DeviceKind.Camera));
-        _menu.Items.Add(new ToolStripMenuItem("Change the IP addresses of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: false)));
-        _menu.Items.Add(new ToolStripMenuItem("Set the clocks of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: true)));
         // Devices with no IP (heard only by MAC, asking for an address): their own two actions.
         var give = new ToolStripMenuItem("Give it an address (DHCP)…", null, async (_, _) => { if (SelectedWaiting() is { } c) await GiveAddressAsync(c); });
         var copyMac = new ToolStripMenuItem("Copy MAC address", null, (_, _) => { if (SelectedWaiting() is { } c) Ui.Copy(c.Mac); });
@@ -421,6 +441,7 @@ internal sealed class MainForm : Form, IShell
                 if (d != null && i.Tag is Func<Device, bool> ok) i.Enabled = ok(d);
             }
             give.Enabled = w?.LeasedIp == null;
+            camera.Visible = w == null && d?.Kind == DeviceKind.Camera;
         };
     }
 
@@ -462,6 +483,7 @@ internal sealed class MainForm : Form, IShell
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
+        _panel.DiagnoseRequested += d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); };
         _speed.Click += (_, _) => new SpeedTestWindow(this).Show(this);
         _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
@@ -1395,7 +1417,7 @@ internal sealed class MainForm : Form, IShell
             Snap(this, Path.Combine(folder, $"{theme}-3b-device-panel.png"));
 
             // The device panel's tabs.
-            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Details", "3d-details"), ("Technical", "3e-technical"), ("Overview", "3f-overview") })
+            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Details", "3d-details"), ("Overview", "3f-overview") })
             {
                 _panel.ShowTab(tab);
                 await Task.Delay(tab == "Live view" ? 4000 : 600);

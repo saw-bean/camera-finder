@@ -7,6 +7,8 @@ internal abstract class Page : Panel
 {
     protected Page() { Dock = DockStyle.Fill; Padding = new Padding(0); }
     public abstract string Title { get; }
+    /// <summary>Shorter name for the sidebar.</summary>
+    public virtual string NavTitle => Title;
     /// <summary>Segoe Fluent Icons glyph for the sidebar.</summary>
     public abstract string Glyph { get; }
     public virtual void Activated() { }
@@ -119,8 +121,9 @@ internal static class Ui
 internal sealed class NavBar : Control
 {
     private readonly List<Page> _pages = new();
+    private readonly Dictionary<Page, string> _groups = new();   // group caption shown above the first page of a group
     private int _hover = -1;
-    private const int ItemHeight = 40, Top0 = 64;
+    private const int ItemHeight = 40, Top0 = 64, GroupHeight = 28;
 
     private readonly ToolTip _tip = new();
     private bool _compact;
@@ -145,7 +148,25 @@ internal sealed class NavBar : Control
         TabStop = true;
     }
 
-    public void Add(Page p) { _pages.Add(p); Invalidate(); }
+    /// <param name="group">Starts a group with this caption ("Devices"), shown above this page.</param>
+    public void Add(Page p, string? group = null)
+    {
+        _pages.Add(p);
+        if (group != null) _groups[p] = group;
+        Invalidate();
+    }
+
+    /// <summary>Where each page's entry is (group captions take room above their first page).</summary>
+    private Rectangle Box(int i)
+    {
+        int y = Top0;
+        for (int k = 0; k <= i; k++)
+        {
+            if (_groups.ContainsKey(_pages[k])) y += Compact ? 10 : GroupHeight;
+            if (k < i) y += ItemHeight;
+        }
+        return new Rectangle(8, y, Width - 16, ItemHeight - 4);
+    }
 
     public void Select(Page p)
     {
@@ -154,7 +175,11 @@ internal sealed class NavBar : Control
         Selected?.Invoke(p);
     }
 
-    private int IndexAt(Point pt) => pt.Y < Top0 ? -1 : (pt.Y - Top0) / ItemHeight is int i && i < _pages.Count ? i : -1;
+    private int IndexAt(Point pt)
+    {
+        for (int i = 0; i < _pages.Count; i++) if (Box(i).Contains(pt)) return i;
+        return -1;
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -163,7 +188,7 @@ internal sealed class NavBar : Control
         {
             _hover = i;
             Invalidate();
-            _tip.SetToolTip(this, Compact && i >= 0 ? _pages[i].Title : "");
+            _tip.SetToolTip(this, Compact && i >= 0 ? _pages[i].NavTitle : "");
         }
         base.OnMouseMove(e);
     }
@@ -187,7 +212,15 @@ internal sealed class NavBar : Control
         for (int i = 0; i < _pages.Count; i++)
         {
             var p = _pages[i];
-            var r = new Rectangle(8, Top0 + i * ItemHeight, Width - 16, ItemHeight - 4);
+            var r = Box(i);
+            if (_groups.TryGetValue(p, out var caption))
+            {
+                if (Compact)
+                    using (var line = new Pen(Theme.CardBorder)) g.DrawLine(line, 14, r.Top - 6, Width - 14, r.Top - 6);
+                else
+                    TextRenderer.DrawText(g, caption.ToUpperInvariant(), Theme.Body, new Rectangle(22, r.Top - GroupHeight + 4, Width - 30, GroupHeight - 4),
+                        Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.Bottom);
+            }
             bool sel = p == Current;
             if (sel || i == _hover)
             {
@@ -203,7 +236,7 @@ internal sealed class NavBar : Control
             int x = Compact ? r.Left + (r.Width - 22) / 2 : r.Left + 14;
             if (Compact)
             {
-                TextRenderer.DrawText(g, Theme.Icons != null ? p.Glyph : p.Title[..1], Theme.Icons ?? Theme.BodyStrong, new Rectangle(x, r.Top, 22, r.Height),
+                TextRenderer.DrawText(g, Theme.Icons != null ? p.Glyph : p.NavTitle[..1], Theme.Icons ?? Theme.BodyStrong, new Rectangle(x, r.Top, 22, r.Height),
                     sel ? Theme.Accent : Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                 continue;
             }
@@ -213,7 +246,7 @@ internal sealed class NavBar : Control
                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                 x += 30;
             }
-            TextRenderer.DrawText(g, p.Title, sel ? Theme.BodyStrong : Theme.Body, new Rectangle(x, r.Top, r.Right - x, r.Height), Theme.Text,
+            TextRenderer.DrawText(g, p.NavTitle, sel ? Theme.BodyStrong : Theme.Body, new Rectangle(x, r.Top, r.Right - x, r.Height), Theme.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
         if (Footer.Length > 0 && !Compact)

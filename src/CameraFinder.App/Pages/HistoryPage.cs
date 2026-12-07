@@ -11,6 +11,7 @@ internal sealed class HistoryPage : Page
     private readonly Label _summary = Ui.Text("", secondary: true, maxWidth: 1000);
 
     public override string Title => "Discovery History";
+    public override string NavTitle => "History";
     public override string Glyph => ""; // history
 
     public HistoryPage(IShell shell)
