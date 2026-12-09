@@ -85,7 +85,7 @@ public sealed class RecorderReport
 /// Changes on a camera over ONVIF: its IP address, its clock, and (for recorders) a check of every channel and its
 /// recording. Uses the same login and clock-corrected WS-Security as <see cref="OnvifClient"/>.
 /// </summary>
-public static class OnvifAdmin
+public static partial class OnvifAdmin
 {
     private const string Tds = "http://www.onvif.org/ver10/device/wsdl";
     private const string Tt = "http://www.onvif.org/ver10/schema";
@@ -234,11 +234,14 @@ public static class OnvifAdmin
     }
 
     /// <param name="utc">The time to set, or null to switch the camera to NTP.</param>
-    public static string SetDateTimeBody(DateTime? utc, bool daylightSavings)
+    /// <param name="timeZone">POSIX time zone ("EST5EDT,M3.2.0,M11.1.0"), or null to leave the camera's as it is.</param>
+    public static string SetDateTimeBody(DateTime? utc, bool daylightSavings, string? timeZone = null)
     {
         string body = $"<tds:SetSystemDateAndTime xmlns:tds=\"{Tds}\" xmlns:tt=\"{Tt}\">" +
                       $"<tds:DateTimeType>{(utc == null ? "NTP" : "Manual")}</tds:DateTimeType>" +
                       $"<tds:DaylightSavings>{(daylightSavings ? "true" : "false")}</tds:DaylightSavings>";
+        if (!string.IsNullOrWhiteSpace(timeZone))
+            body += $"<tds:TimeZone><tt:TZ>{OnvifClient.SecurityElement(timeZone.Trim())}</tt:TZ></tds:TimeZone>";
         if (utc is { } t)
             body += "<tds:UTCDateTime>" +
                     $"<tt:Time><tt:Hour>{t.Hour}</tt:Hour><tt:Minute>{t.Minute}</tt:Minute><tt:Second>{t.Second}</tt:Second></tt:Time>" +
@@ -362,6 +365,7 @@ public static class OnvifAdmin
                 "http://www.onvif.org/ver10/media/wsdl" => "media",
                 "http://www.onvif.org/ver10/search/wsdl" => "search",
                 "http://www.onvif.org/ver10/recording/wsdl" => "recording",
+                "http://www.onvif.org/ver20/imaging/wsdl" => "imaging",
                 _ => null,
             };
             if (key != null) map.TryAdd(key, x);
@@ -372,7 +376,7 @@ public static class OnvifAdmin
     public static Dictionary<string, string> CapabilityAddresses(XDocument doc)
     {
         var map = new Dictionary<string, string>();
-        foreach (var (key, local) in new[] { ("media", "Media"), ("search", "Search"), ("recording", "Recording") })
+        foreach (var (key, local) in new[] { ("media", "Media"), ("search", "Search"), ("recording", "Recording"), ("imaging", "Imaging") })
         {
             var x = doc.Descendants().Where(e => e.Name.LocalName == local)
                 .Select(e => OnvifClient.Child(e, "XAddr")?.Value.Trim()).FirstOrDefault(v => !string.IsNullOrEmpty(v));

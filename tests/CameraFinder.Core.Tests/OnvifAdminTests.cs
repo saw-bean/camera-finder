@@ -198,3 +198,94 @@ static partial class Tests
         Assert.True(CameraFinder.Core.Net.AddressPlan.Problem(IPAddress.Parse("10.1.5.255"), 24, null)!.Contains("network's own address"), "broadcast");
     }
 }
+
+static partial class Tests
+{
+    public static async Task TestCameraSettingsReadAndSave()
+    {
+        var login = new Credentials("admin", "pw");
+        var (port, seen, stop) = FakeOnvif(req => req switch
+        {
+            _ when req.Contains("GetDeviceInformation") => "<tds:GetDeviceInformationResponse><tds:Manufacturer>Acme</tds:Manufacturer><tds:Model>Cam-1</tds:Model>" +
+                "<tds:FirmwareVersion>V5.6</tds:FirmwareVersion><tds:SerialNumber>SN1</tds:SerialNumber><tds:HardwareId>x</tds:HardwareId></tds:GetDeviceInformationResponse>",
+            _ when req.Contains("GetScopes") => "<tds:GetScopesResponse>" +
+                "<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/type/video_encoder</tt:ScopeItem></tds:Scopes>" +
+                "<tds:Scopes><tt:ScopeDef>Configurable</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/name/Front%20Door</tt:ScopeItem></tds:Scopes>" +
+                "<tds:Scopes><tt:ScopeDef>Configurable</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/location/Lobby</tt:ScopeItem></tds:Scopes>" +
+                "<tds:Scopes><tt:ScopeDef>Configurable</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/hardware/Cam-1</tt:ScopeItem></tds:Scopes></tds:GetScopesResponse>",
+            _ when req.Contains("GetHostname") => "<tds:GetHostnameResponse><tds:HostnameInformation><tt:FromDHCP>false</tt:FromDHCP><tt:Name>cam-front</tt:Name></tds:HostnameInformation></tds:GetHostnameResponse>",
+            _ when req.Contains("GetNetworkInterfaces") => Inner(NetworkInterfacesReply),
+            _ when req.Contains("GetNetworkDefaultGateway") => "<tds:GetNetworkDefaultGatewayResponse><tds:NetworkGateway><tt:IPv4Address>192.168.1.1</tt:IPv4Address></tds:NetworkGateway></tds:GetNetworkDefaultGatewayResponse>",
+            _ when req.Contains("GetDNS") => "<tds:GetDNSResponse><tds:DNSInformation><tt:FromDHCP>false</tt:FromDHCP><tt:DNSManual><tt:Type>IPv4</tt:Type><tt:IPv4Address>8.8.8.8</tt:IPv4Address></tt:DNSManual></tds:DNSInformation></tds:GetDNSResponse>",
+            _ when req.Contains("GetNTP") => "<tds:GetNTPResponse><tds:NTPInformation><tt:FromDHCP>false</tt:FromDHCP><tt:NTPManual><tt:Type>DNS</tt:Type><tt:DNSname>pool.ntp.org</tt:DNSname></tt:NTPManual></tds:NTPInformation></tds:GetNTPResponse>",
+            _ when req.Contains("GetNetworkProtocols") => "<tds:GetNetworkProtocolsResponse><tds:NetworkProtocols><tt:Name>HTTP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>80</tt:Port></tds:NetworkProtocols>" +
+                "<tds:NetworkProtocols><tt:Name>RTSP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>554</tt:Port></tds:NetworkProtocols></tds:GetNetworkProtocolsResponse>",
+            _ when req.Contains("GetServices") => "<tds:GetServicesResponse>" +
+                "<tds:Service><tds:Namespace>http://www.onvif.org/ver10/media/wsdl</tds:Namespace><tds:XAddr>http://10.9.9.9/onvif/media</tds:XAddr></tds:Service>" +
+                "<tds:Service><tds:Namespace>http://www.onvif.org/ver20/imaging/wsdl</tds:Namespace><tds:XAddr>http://10.9.9.9/onvif/imaging</tds:XAddr></tds:Service></tds:GetServicesResponse>",
+            _ when req.Contains("GetVideoEncoderConfigurationOptions") => "<trt:GetVideoEncoderConfigurationOptionsResponse><trt:Options><tt:QualityRange><tt:Min>1</tt:Min><tt:Max>6</tt:Max></tt:QualityRange>" +
+                "<tt:H264><tt:ResolutionsAvailable><tt:Width>2560</tt:Width><tt:Height>1440</tt:Height></tt:ResolutionsAvailable><tt:ResolutionsAvailable><tt:Width>1920</tt:Width><tt:Height>1080</tt:Height></tt:ResolutionsAvailable>" +
+                "<tt:GovLengthRange><tt:Min>1</tt:Min><tt:Max>150</tt:Max></tt:GovLengthRange><tt:FrameRateRange><tt:Min>1</tt:Min><tt:Max>30</tt:Max></tt:FrameRateRange></tt:H264>" +
+                "<tt:Extension><tt:H264><tt:BitrateRange><tt:Min>32</tt:Min><tt:Max>16384</tt:Max></tt:BitrateRange></tt:H264></tt:Extension></trt:Options></trt:GetVideoEncoderConfigurationOptionsResponse>",
+            _ when req.Contains("GetVideoEncoderConfigurations") => "<trt:GetVideoEncoderConfigurationsResponse><trt:Configurations token=\"enc1\"><tt:Name>MainStream</tt:Name><tt:UseCount>1</tt:UseCount>" +
+                "<tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>2560</tt:Width><tt:Height>1440</tt:Height></tt:Resolution><tt:Quality>4</tt:Quality>" +
+                "<tt:RateControl><tt:FrameRateLimit>25</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>4096</tt:BitrateLimit></tt:RateControl>" +
+                "<tt:H264><tt:GovLength>50</tt:GovLength><tt:H264Profile>Main</tt:H264Profile></tt:H264><tt:SessionTimeout>PT60S</tt:SessionTimeout></trt:Configurations></trt:GetVideoEncoderConfigurationsResponse>",
+            _ when req.Contains("GetVideoSources") => "<trt:GetVideoSourcesResponse><trt:VideoSources token=\"VS1\"/></trt:GetVideoSourcesResponse>",
+            _ when req.Contains("GetImagingSettings") => "<timg:GetImagingSettingsResponse xmlns:timg=\"http://www.onvif.org/ver20/imaging/wsdl\"><timg:ImagingSettings>" +
+                "<tt:Brightness>50</tt:Brightness><tt:ColorSaturation>50</tt:ColorSaturation><tt:Contrast>50</tt:Contrast><tt:IrCutFilter>AUTO</tt:IrCutFilter><tt:Sharpness>40</tt:Sharpness>" +
+                "<tt:WideDynamicRange><tt:Mode>OFF</tt:Mode></tt:WideDynamicRange></timg:ImagingSettings></timg:GetImagingSettingsResponse>",
+            _ when req.Contains("GetOptions") => "<timg:GetOptionsResponse xmlns:timg=\"http://www.onvif.org/ver20/imaging/wsdl\"><timg:ImagingOptions>" +
+                "<tt:Brightness><tt:Min>0</tt:Min><tt:Max>100</tt:Max></tt:Brightness><tt:IrCutFilterModes>ON</tt:IrCutFilterModes><tt:IrCutFilterModes>OFF</tt:IrCutFilterModes><tt:IrCutFilterModes>AUTO</tt:IrCutFilterModes>" +
+                "<tt:WideDynamicRange><tt:Mode>OFF</tt:Mode><tt:Mode>ON</tt:Mode></tt:WideDynamicRange></timg:ImagingOptions></timg:GetOptionsResponse>",
+            _ when req.Contains("<tds:Set") || req.Contains("<trt:Set") || req.Contains("<timg:Set") => "<x/>",
+            _ => null,
+        });
+        try
+        {
+            var (c, problem) = await OnvifAdmin.ReadSettingsAsync(IPAddress.Loopback, port, login, null, CancellationToken.None);
+            Assert.True(c != null, problem ?? "no settings");
+            Assert.Equal("Acme", c!.Manufacturer, "maker");
+            Assert.Equal("Front Door", c.Name, "name from scopes");
+            Assert.Equal("Lobby", c.Location, "location");
+            Assert.Equal("cam-front", c.Hostname, "hostname");
+            Assert.Equal("8.8.8.8", c.Dns.Single(), "dns");
+            Assert.Equal("pool.ntp.org", c.NtpServers.Single(), "ntp");
+            Assert.Equal(true, c.Network?.Gateways.Any(g => g.ToString() == "192.168.1.1"), "gateway");
+            Assert.Equal(2, c.Protocols.Count, "ports");
+            var e = c.Encoders.Single();
+            Assert.True(e.Width == 2560 && e.FrameRate == 25 && e.BitrateKbps == 4096 && e.GovLength == 50, "encoder values");
+            Assert.True(e.Resolutions.Count == 2 && e.BitrateRange == (32, 16384) && e.FrameRateRange == (1, 30), "encoder options");
+            Assert.True(c.Image is { Brightness: 50, IrCut: "AUTO", Wdr: "OFF" } && c.Image.IrCutModes.Count == 3 && c.Image.BrightnessRange == (0f, 100f), "picture");
+            Assert.Equal("http://127.0.0.1:" + port + "/onvif/media", c.MediaUrl, "media at the camera's own address");
+
+            // Save each section.
+            var r = await OnvifAdmin.SaveGeneralAsync(IPAddress.Loopback, port, login, null, c, "Back Door", "Lobby", "cam-back", CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+            e.Width = 1920; e.Height = 1080; e.FrameRate = 15; e.BitrateKbps = 2048;
+            r = await OnvifAdmin.SaveEncoderAsync(IPAddress.Loopback, port, login, null, c.MediaUrl!, e, CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+            c.Image!.Brightness = 60; c.Image.IrCut = "ON";
+            r = await OnvifAdmin.SaveImageAsync(IPAddress.Loopback, port, login, null, c.ImagingUrl!, c.VideoSourceToken!, c.Image, CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+            r = await OnvifAdmin.SaveTimeAsync(IPAddress.Loopback, port, login, null, "192.168.1.10", "EST5EDT,M3.2.0,M11.1.0", false, CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+            r = await OnvifAdmin.SaveDnsAsync(IPAddress.Loopback, port, login, null, false, new[] { IPAddress.Parse("1.1.1.1") }, CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+
+            string Req(string op) { lock (seen) return seen.Single(x => x.Contains(op)); }
+            string scopes = Req("SetScopes");
+            Assert.True(scopes.Contains("onvif://www.onvif.org/name/Back%20Door") && scopes.Contains("hardware/Cam-1") && !scopes.Contains("Front"), scopes);
+            Assert.True(Req("SetHostname").Contains("<tds:Name>cam-back</tds:Name>"), "hostname saved");
+            string enc = Req("SetVideoEncoderConfiguration");
+            Assert.True(enc.Contains("token=\"enc1\"") && enc.Contains(">1920<") && enc.Contains(">1080<") && enc.Contains("<tt:FrameRateLimit>15</tt:FrameRateLimit>")
+                        && enc.Contains("<tt:BitrateLimit>2048</tt:BitrateLimit>") && enc.Contains("SessionTimeout") && enc.Contains("<trt:ForcePersistence>true"), enc);
+            string img = Req("SetImagingSettings");
+            Assert.True(img.Contains("<tt:Brightness>60</tt:Brightness>") && img.Contains("<tt:IrCutFilter>ON</tt:IrCutFilter>")
+                        && img.IndexOf("Brightness", StringComparison.Ordinal) < img.IndexOf("IrCutFilter", StringComparison.Ordinal), img);
+            Assert.True(Req("SetSystemDateAndTime").Contains("<tt:TZ>EST5EDT,M3.2.0,M11.1.0</tt:TZ>") && Req("SetSystemDateAndTime").Contains(">NTP<"), "time zone + NTP");
+            Assert.True(Req("SetDNS").Contains("<tt:IPv4Address>1.1.1.1</tt:IPv4Address>"), "dns saved");
+        }
+        finally { await stop(); }
+    }
+}
