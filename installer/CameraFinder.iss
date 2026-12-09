@@ -49,7 +49,6 @@ Name: "npcap"; Description: "Download and install Npcap {#NpcapVersion} (recomme
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "licenses\*"; DestDir: "{app}\tools\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Camera Finder"; Filename: "{app}\CameraFinder.exe"
