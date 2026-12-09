@@ -108,3 +108,25 @@ static partial class Tests
         Assert.True(cam.Items[0].Text.Contains("Confirmed") && cam.Items[0].Level == StatusLevel.Good, cam.Items[0].Text);
     }
 }
+
+static partial class Tests
+{
+    public static void TestPlainStatusForTheDeviceList()
+    {
+        var onvif = new OnvifReport { Answered = true, LoginAccepted = true, CameraUtc = DateTime.UtcNow.AddHours(-3), LaptopUtc = DateTime.UtcNow };
+        var s = PlainStatus.Build(new PlainStatusInput
+        {
+            Category = CameraFinder.Core.Model.DeviceCategory.Camera, Confidence = CameraFinder.Core.Model.Confidence.High,
+            Result = Result(Ping(8, 8), onvif), LoginUser = "admin",
+            Video = new VideoState { Phase = VideoPhase.Skipped },
+        });
+        Assert.True(!s.Items.Any(x => x.Area == "Video"), "no video line when video is not checked");
+        Assert.Equal("! The camera's clock is 3 hours behind", PlainStatus.Short(s), "short status");
+        var ok = PlainStatus.Build(new PlainStatusInput
+        {
+            Category = CameraFinder.Core.Model.DeviceCategory.Switch, Confidence = CameraFinder.Core.Model.Confidence.High, IsCamera = false,
+            Result = Result(Ping(8, 8)), Video = new VideoState { Phase = VideoPhase.Skipped },
+        });
+        Assert.Equal("✓ Online, no problems found", PlainStatus.Short(ok), "ok status");
+    }
+}

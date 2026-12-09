@@ -48,6 +48,8 @@ internal sealed class DevicePanel : Panel
     public event Action<Device>? OpenWebPage;
     public event Action<Device, IPAddress?>? PingRequested;
     public event Action<Device, IPAddress?>? TraceRequested;
+    /// <summary>The plain-language status of the device shown, once checked (for the device list's Status column).</summary>
+    public event Action<Device, StatusSummary>? StatusChanged;
     /// <summary>"Diagnose this device": open the Diagnosis page with it.</summary>
     public event Action<Device>? DiagnoseRequested;
     /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
@@ -1406,6 +1408,7 @@ internal sealed class DevicePanel : Panel
         });
         _banner.Show(s.Level, s.Headline, s.Advice);
         _statusList.Items = s.Items;
+        if (s.Level != StatusLevel.Checking && _result != null) StatusChanged?.Invoke(d, s);
     }
 
     protected override void Dispose(bool disposing)
