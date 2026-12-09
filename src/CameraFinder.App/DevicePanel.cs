@@ -73,6 +73,7 @@ internal sealed class DevicePanel : Panel
     private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(64, 32) };
     private readonly FluentButton _more = new() { Text = "More ▾", MinimumSize = new Size(70, 32) };
     private readonly ContextMenuStrip _moreMenu = new();
+    private readonly CameraSettingsView _settings;
     private readonly FluentButton _copyDetails = new() { Text = "Copy details", MinimumSize = new Size(100, 30) };
     private readonly Label _measureTitle = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 6), Text = "Select a device to see its live measurements." };
     private readonly FluentButton _fixClock = new() { Text = "Fix clock", MinimumSize = new Size(80, 32), Visible = false };
@@ -100,7 +101,7 @@ internal sealed class DevicePanel : Panel
     private readonly TabStrip _tabStrip = new();
     private readonly Dictionary<string, Control> _pages = new();
     private static string _lastTab = TabOverview;
-    private const string TabOverview = "Overview", TabLive = "Live view", TabDetails = "Details";
+    private const string TabOverview = "Overview", TabLive = "Live view", TabDetails = "Details", TabSettings = "Configure";
 
     // Live view: the camera's picture, played by ffmpeg (no browser plugin needed).
     private readonly PictureBox _liveBox = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Height = 250, Margin = new Padding(0, 8, 0, 6) };
@@ -235,6 +236,11 @@ internal sealed class DevicePanel : Panel
         toDiagnosis.LinkClicked += (_, _) => { if (_device != null) DiagnoseRequested?.Invoke(_device); };
         Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList, toDiagnosis));
         Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveStream), _liveNote));
+        _settings = new CameraSettingsView(Target, msg => _tools?.Log(msg), (d, ip) => AddressChanged?.Invoke(d, ip));
+        _settings.Dock = DockStyle.Fill;
+        _pages[TabSettings] = _settings;
+        _settings.Visible = false;
+        _tabStrip.Add(TabSettings);
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
         _copyDetails.Click += (_, _) => { UpdateDetails(force: true); Ui.Copy(_details.Text); };
@@ -255,6 +261,7 @@ internal sealed class DevicePanel : Panel
             if (name == TabLive) StartPreview(); else StopPreview();
             if (name == TabDetails) UpdateDetails(force: true);
             if (name == TabChannels && _recorder == null && !_recorderChecking) _ = CheckRecorderAsync();
+            if (name == TabSettings) _ = _settings.LoadAsync();
         };
         _tabStrip.Select(TabOverview);
         _liveBox.SizeChanged += (_, _) => { int h = Math.Clamp(_liveBox.Width * 9 / 16, 160, 640); if (_liveBox.Height != h) _liveBox.Height = h; };
@@ -439,6 +446,7 @@ internal sealed class DevicePanel : Panel
         _measureTitle.Text = $"Live measurements of {(string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description + " (" + d.Ip + ")")}";
         bool camera = _isCamera || d.Kind == DeviceKind.Camera;
         _tabStrip.SetVisible(TabLive, camera);
+        _tabStrip.SetVisible(TabSettings, camera);
         _tabStrip.SetVisible(TabChannels, d.Category == DeviceCategory.Recorder);
         if (!_tabStrip.IsShown(_tabStrip.Current ?? TabOverview)) _tabStrip.Select(TabOverview);
         UpdateDetails();
@@ -498,9 +506,11 @@ internal sealed class DevicePanel : Panel
         {
             _tabStrip.Visible = true;
             _tabStrip.SetVisible(TabLive, _device.Kind == DeviceKind.Camera);
+            _tabStrip.SetVisible(TabSettings, _device.Kind == DeviceKind.Camera);
             _tabStrip.SetVisible(TabChannels, _device.Category == DeviceCategory.Recorder);
             _tabStrip.Select(_lastTab);
         }
+        _settings.Clear();
         _recorder = null;
         _recorderChecking = false;
         _channels.Items.Clear();
@@ -599,6 +609,7 @@ internal sealed class DevicePanel : Panel
             bool camera = d.Kind == DeviceKind.Camera || customUrl != null;
             _isCamera = camera;
             _tabStrip.SetVisible(TabLive, camera);
+            _tabStrip.SetVisible(TabSettings, camera);
             _login = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Onvif) : null);
             _videoLogin = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Video) : null);
             var check = tools.Health();
@@ -615,6 +626,8 @@ internal sealed class DevicePanel : Panel
             // often separate - unless the video already refused it).
             if (_videoLogin == null && _login != null && !Logins.IsRefused(DeviceId(d), LoginService.Video, _login)) _videoLogin = _login;
             _ffprobeSource = options.SourceIsTemporary ? reach.Source : null;
+            // The Settings tab reads with this login and route (again, if a new login was just entered).
+            if (_tabStrip.Current == TabSettings && (loginOverride != null || !_settings.HasSettings)) _ = _settings.LoadAsync(force: true);
             ShowResult(HealthCheck.Analyse(_snapshot));
             _fixClock.Visible = _snapshot.Onvif?.ClockOffset is { } skew && Math.Abs(skew.TotalMinutes) >= 1;
             if (d.Category == DeviceCategory.Recorder && _snapshot.Onvif?.Answered == true) _ = CheckRecorderAsync();

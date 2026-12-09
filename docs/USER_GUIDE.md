@@ -63,6 +63,8 @@ Click a device in the list and the panel on the right checks it automatically.
     browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
     view doesn't need it. If the camera has several streams, pick one; the smallest starts first, which is lightest
     on the network.
+  - **Configure** (cameras only): the camera's own settings, read from the camera and saved back without opening its
+    web page. See *Configure a camera* below.
   - **Channels** (recorders only): every channel, its camera video and its recording.
   - **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
     firmware, serial number, network settings and video streams. **Copy details** copies it for a ticket.
@@ -88,6 +90,24 @@ yellow bar appears in the Browser with two ways to get the video:
   device is added to Windows' *Trusted sites* for your user so its plugin may run.
 
 The ▶ button on the Browser toolbar offers the same two choices on any page.
+
+### Configure a camera (without its web page)
+
+Select a camera → **Configure** tab. Camera Finder reads the camera's settings over ONVIF, using the login from
+**Log in** (enter it once; it's remembered). Pick a section, change what you need, and press **Save to camera**.
+**Undo changes** puts back what the camera has, and **Read from camera** reads it again.
+
+| Section | What you can change |
+|---|---|
+| **General** | Name and location (as recorders and VMS software see them over ONVIF), host name. Shows maker, model, firmware and serial. |
+| **Network** | Fixed address (IP, mask, gateway) or DHCP, DNS servers. Shows its ports. A new IP moves the camera straight away and Camera Finder follows it. |
+| **Date & time** | Time server (NTP) or this laptop's time, and the time zone. |
+| **Video** | For each stream: resolution, frame rate, maximum bitrate, key frame interval. |
+| **Picture** | Brightness, colour, contrast, sharpness, day/night (auto, day colour, night black and white), wide dynamic range, backlight compensation. |
+
+The camera must have ONVIF turned on (some brands ship with it off). Changes need a login with administrator rights.
+Anything a camera doesn't share over ONVIF is listed at the top, and stays in its web page. Some H.265 settings are
+like this on older cameras.
 
 ### Fix a camera's clock
 
