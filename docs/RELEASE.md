@@ -5,7 +5,7 @@
 ```
 dotnet run --project tests/CameraFinder.Core.Tests -- --unit-only          # unit tests (any OS)
 dotnet publish src/CameraFinder.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
-pwsh tools/fetch-tools.ps1 -Destination publish/tools                       # ffprobe + iperf3, hash-checked
+pwsh tools/fetch-tools.ps1 -Destination publish/tools                       # ffprobe + ffmpeg, hash-checked
 iscc /DAppVersion=1.0.0 /DSourceDir=..\publish installer\CameraFinder.iss  # Inno Setup 6
 ```
 
@@ -70,7 +70,6 @@ with the key instead (`signtool sign /fd sha256 /tr http://timestamp.digicert.co
 - Installs to `Program Files\Camera Finder` (administrators only can write there - the service relies on that).
 - Registers **Camera Finder Network** (`CameraFinder.exe --service`, LocalSystem, automatic, restarts on failure).
 - Stops the service before replacing files (stopping restores any isolated-mode changes) and starts it afterwards.
-- Adds the iperf3 firewall rule (private/domain networks only).
 - Offers to download Npcap from npcap.com (hash-checked).
 - Uninstall stops and removes the service, the firewall rule and `%PROGRAMDATA%\CameraFinder`. The user's inventory
   (`%LOCALAPPDATA%\CameraFinder`) is kept.

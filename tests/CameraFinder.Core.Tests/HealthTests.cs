@@ -450,39 +450,6 @@ static partial class Tests
         Assert.Equal("rtsp://10.0.5.21/main", HealthCheck.Repoint("rtsp://192.168.0.2/main", IPAddress.Parse("10.0.5.21")));
     }
 
-    // ---------- Health: iperf3 ----------
-
-    private const string IperfTcp = """
-        {"start":{"connected":[{"socket":5,"local_host":"10.0.5.251","local_port":5201,"remote_host":"10.0.5.77","remote_port":51000}],
-          "test_start":{"protocol":"TCP","num_streams":1,"duration":10,"reverse":0}},
-         "end":{"sum_sent":{"seconds":10.0,"bytes":117000000,"bits_per_second":93600000,"retransmits":12},
-                "sum_received":{"seconds":10.0,"bytes":116000000,"bits_per_second":92800000}}}
-        """;
-
-    private const string IperfUdp = """
-        {"start":{"connected":[{"remote_host":"10.0.5.77"}],"test_start":{"protocol":"UDP","duration":10,"reverse":0}},
-         "end":{"sum":{"seconds":10,"bits_per_second":49000000,"jitter_ms":0.42,"lost_packets":120,"packets":42000,"lost_percent":3.1}}}
-        """;
-
-    public static void TestIperfResultsAreExplained()
-    {
-        var tcp = Iperf3Server.Parse(IperfTcp, DateTime.Now)!;
-        Assert.Equal("10.0.5.77", tcp.Client);
-        Assert.Equal("TCP", tcp.Protocol);
-        Assert.True(Math.Abs(tcp.Mbps - 92.8) < 0.01, "mbps " + tcp.Mbps);
-        var lines = Iperf3Server.Explain(tcp);
-        Assert.True(lines.Any(l => l.Contains("100 Mbit/s link")), string.Join(" | ", lines));
-        Assert.True(lines.Any(l => l.Contains("16 cameras at 4 Mbit/s")), string.Join(" | ", lines));
-
-        var udp = Iperf3Server.Parse(IperfUdp, DateTime.Now)!;
-        Assert.Equal(3.1, udp.LostPercent);
-        Assert.True(Iperf3Server.Explain(udp).Any(l => l.Contains("video over this link will break up")), "udp loss");
-
-        var err = Iperf3Server.Parse("""{"start":{},"error":"the client has terminated"}""", DateTime.Now)!;
-        Assert.True(Iperf3Server.Explain(err)[0].Contains("terminated"), "error passed on");
-        Assert.Equal((IperfResult?)null, Iperf3Server.Parse("not json", DateTime.Now));
-        Assert.Equal("-s -1 -J -p 5201", string.Join(" ", Iperf3Server.Arguments(5201)));
-    }
 
     // ---------- Health: mtr-style trace ----------
 

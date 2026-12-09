@@ -13,7 +13,7 @@ namespace CameraFinder.App;
 /// - This device: quick checks (check again, ping, path, port) and its live measurements (video bandwidth, delay,
 ///   switch port, path, full diagnosis).
 /// - Fix cameras: change IP, set clock, restart, several cameras at once.
-/// - Network: diagnosis of cable, addresses, DHCP and conflicts; speed test; ARP, routes, adapters.
+/// - Network: diagnosis of cable, addresses, DHCP and conflicts; ARP, routes, adapters.
 /// - Tips: short tricks for the usual problems on site.
 /// </summary>
 internal sealed class DiagnosticsPage : Page
@@ -127,7 +127,6 @@ internal sealed class DiagnosticsPage : Page
         };
         var netTools = Ui.Row(
             Btn("Diagnose the network", () => { RunDiagnosis(); return Task.CompletedTask; }, needsDevice: false, primary: true),
-            Btn("Speed test (iperf3)…", () => { new SpeedTestWindow(FindForm()).Show(FindForm()); return Task.CompletedTask; }, needsDevice: false),
             Btn("Neighbours (ARP)", () => { ShowArp(); return Task.CompletedTask; }, needsDevice: false),
             Btn("Routes", () => { ShowRoutes(); return Task.CompletedTask; }, needsDevice: false),
             Btn("Adapters", () => { ShowAdapters(); return Task.CompletedTask; }, needsDevice: false),

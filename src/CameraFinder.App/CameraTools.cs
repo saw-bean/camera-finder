@@ -24,9 +24,10 @@ internal static class CameraTools
         var f = new Form
         {
             Text = title, Width = width, Height = height, StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
-            Padding = new Padding(16, 12, 16, 12), Font = Theme.Body,
+            FormBorderStyle = FormBorderStyle.Sizable, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
+            Padding = new Padding(20, 16, 20, 16), Font = Theme.Body, AutoScaleMode = AutoScaleMode.Dpi,
         };
+        f.MinimumSize = new Size(width, height); // never smaller than designed; can grow (large text, high DPI)
         if (owner?.Icon != null) f.Icon = owner.Icon;
         return f;
     }
@@ -44,9 +45,9 @@ internal static class CameraTools
     }
 
     private static Label Note(string text, bool secondary = false) =>
-        new() { Text = text, AutoSize = true, MaximumSize = new Size(440, 0), Tag = secondary ? "secondary" : null, Margin = new Padding(0, 4, 0, 6) };
+        new() { Text = text, AutoSize = true, MaximumSize = new Size(520, 0), Tag = secondary ? "secondary" : null, Margin = new Padding(0, 4, 0, 6) };
 
-    private static TextBox Box(string text, int width = 150) => new() { Text = text, Width = width, Margin = new Padding(3, 4, 3, 3) };
+    private static TextBox Box(string text, int width = 200) => new() { Text = text, Width = width, Margin = new Padding(3, 4, 3, 3) };
 
     private static FlowLayoutPanel Row(string caption, Control c, int captionWidth = 110)
     {
@@ -76,7 +77,7 @@ internal static class CameraTools
     /// <summary>Shows the change-address dialog. Returns the new address when the camera took it, else null.</summary>
     public static IPAddress? ChangeAddress(Form? owner, CameraTarget t, OnvifNetwork? current, Action<string> log)
     {
-        using var f = Dialog(owner, "Change IP address - " + t.Name, 520, 430);
+        using var f = Dialog(owner, "Change IP address - " + t.Name, 600, 500);
         var fixedIp = new RadioButton { Text = "Fixed address (recommended for cameras)", AutoSize = true, Checked = current?.Dhcp != true };
         var dhcp = new RadioButton { Text = "Get an address from DHCP", AutoSize = true, Checked = current?.Dhcp == true };
         var addr = Box((current?.Address ?? t.Device.Ip).ToString());
@@ -153,7 +154,7 @@ internal static class CameraTools
 
     public static bool SetClock(Form? owner, CameraTarget t, OnvifReport? onvif, Action<string> log)
     {
-        using var f = Dialog(owner, "Set the camera's clock - " + t.Name, 520, 380);
+        using var f = Dialog(owner, "Set the camera's clock - " + t.Name, 600, 440);
         string now = onvif?.ClockOffset is { } off
             ? Math.Abs(off.TotalSeconds) < 60 ? "The camera's clock is right."
               : $"The camera's clock is off by {Human(off)} ({(off > TimeSpan.Zero ? "ahead" : "behind")})."
@@ -234,7 +235,7 @@ internal static class CameraTools
         IReadOnlyCollection<IPAddress> taken, bool clocks, Action<string> log, Func<CameraTarget, Credentials?, CameraTarget> withLogin)
     {
         var moved = new List<(Device, IPAddress)>();
-        using var f = Dialog(owner, clocks ? "Set the clocks of several cameras" : "Change the IP addresses of several cameras", 760, 620);
+        using var f = Dialog(owner, clocks ? "Set the clocks of several cameras" : "Change the IP addresses of several cameras", 860, 640);
         f.FormBorderStyle = FormBorderStyle.Sizable;
         f.MaximizeBox = true;
         var list = Ui.Table(("Camera", 34), ("Now", 16), (clocks ? "Clock" : "New address", 18), ("Result", 32));

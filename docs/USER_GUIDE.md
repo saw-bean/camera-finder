@@ -22,7 +22,7 @@ port back exactly as it was.
 | **Device Inventory** | Devices you saved, with a name, type, notes, links and ports. A saved device follows its MAC when its IP changes. Export to CSV/JSON, import JSON. |
 | **Network Manager** | Every adapter's full configuration; isolated mode (start, restore, the saved original settings and every change); add an address by hand. |
 | **Browser** | Device web interfaces in tabs: back/forward/refresh/home, zoom, full screen, downloads, history. Each device gets its own browser session. |
-| **Device & Network Diagnosis** | Everything to check or fix a device or the network in one place: status, live view, ping, path, ports, change IP, set clock, restart, compatibility mode; network diagnosis, speed test, ARP, routes; tips for common problems. |
+| **Device & Network Diagnosis** | Everything to check or fix a device or the network in one place: status, live view, ping, path, ports, change IP, set clock, restart, compatibility mode; network diagnosis, ARP, routes; tips for common problems. |
 | **Discovery History** | Every scan and what it found, with what is new and what is gone since the scan before. |
 | **Settings** | Candidate ranges, timeouts and concurrency, extra ports, SNMP, login reuse, browser, theme, trusted certificates, logs. |
 
@@ -71,8 +71,8 @@ IP ("Has no IP") is given one when you click it. The device view checks the devi
     browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
     view doesn't need it. If the camera has several streams, pick one; the smallest starts first, which is lightest
     on the network.
-  - **Configure** (cameras only): the camera's own settings, read from the camera and saved back without opening its
-    web page. See *Configure a camera* below.
+  - **Configure** (every device): settings, read from the device and saved back without opening its web page. See
+    *Configure a device* below.
   - **Channels** (recorders only): every channel, its camera video and its recording.
   - **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
     firmware, serial number, network settings and video streams. **Copy details** copies it for a ticket.
@@ -99,23 +99,24 @@ yellow bar appears in the Browser with two ways to get the video:
 
 The ▶ button on the Browser toolbar offers the same two choices on any page.
 
-### Configure a camera (without its web page)
+### Configure a device (without its web page)
 
-Select a camera → **Configure** tab. Camera Finder reads the camera's settings over ONVIF, using the login from
-**Log in** (enter it once; it's remembered). Pick a section, change what you need, and press **Save to camera**.
-**Undo changes** puts back what the camera has, and **Read from camera** reads it again.
+Open a device → **Configure**. The sections are listed on the left. Pick one, change what you need, and press **Save to
+device**. **Undo changes** puts back what the device has, and **Read again** reads it again.
 
-| Section | What you can change |
-|---|---|
-| **General** | Name and location (as recorders and VMS software see them over ONVIF), host name. Shows maker, model, firmware and serial. |
-| **Network** | Fixed address (IP, mask, gateway) or DHCP, DNS servers. Shows its ports. A new IP moves the camera straight away and Camera Finder follows it. |
-| **Date & time** | Time server (NTP) or this laptop's time, and the time zone. |
-| **Video** | For each stream: resolution, frame rate, maximum bitrate, key frame interval. |
-| **Picture** | Brightness, colour, contrast, sharpness, day/night (auto, day colour, night black and white), wide dynamic range, backlight compensation. |
+| Section | For | What you can change |
+|---|---|---|
+| **Name & notes** | every device | The name Camera Finder shows, its web page address, notes. Saved in Camera Finder (Inventory), not on the device. |
+| **General** | cameras (ONVIF) | Camera name and location (as recorders and VMS software see them), host name. Shows maker, model, firmware and serial. |
+| **Network** | cameras (ONVIF) | Fixed address (IP, mask, gateway) or DHCP, DNS servers. A new IP moves the camera straight away and Camera Finder follows it. |
+| **Date & time** | cameras (ONVIF) | Time server (NTP) or this laptop's time, and the time zone. |
+| **Video** | cameras (ONVIF) | For each stream: resolution, frame rate, maximum bitrate, key frame interval. |
+| **Picture** | cameras (ONVIF) | Brightness, colour, contrast, sharpness, day/night, wide dynamic range, backlight compensation. |
+| **System (SNMP)** | switches, routers, printers, UPS… | The name, location and contact the device shares over SNMP. Changing them needs the device's SNMP **write community**. Camera Finder never guesses it. |
+| **Web page** | every device | Opens its web page, or compatibility mode, for everything else (users, firmware, schedules, alarms). |
 
-The camera must have ONVIF turned on (some brands ship with it off). Changes need a login with administrator rights.
-Anything a camera doesn't share over ONVIF is listed at the top, and stays in its web page. Some H.265 settings are
-like this on older cameras.
+Cameras need ONVIF turned on, and their login (**Log in**, entered once and remembered); changes usually need an
+administrator login. Anything a camera doesn't share over ONVIF is listed at the top and stays in its web page.
 
 ### Fix a camera's clock
 
@@ -164,7 +165,7 @@ address. Then pick a tab:
   live view delay, switch port, network path and the full diagnosis (with events and raw data).
 - **Fix cameras**: change IP address, set the clock, restart the camera, and IPs or clocks of several cameras at once.
 - **Network**: **Diagnose the network** (cable, addresses, DHCP, IP conflicts, overlapping ranges, gateways, each
-  with what to do), speed test (iperf3), neighbours (ARP), routes, adapters, and a report to paste in a ticket.
+  with what to do), neighbours (ARP), routes, adapters, and a report to paste in a ticket.
 - **Tips**: short answers for the usual problems on site.
 
 Right-click a device → **Diagnose this device…** (or More → Diagnose this device in the panel) opens this page with

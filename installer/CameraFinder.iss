@@ -7,7 +7,7 @@
 ; Camera Finder runs without administrator rights. Its network changes (isolated mode) are made by the "Camera
 ; Finder Network" service, which is the same CameraFinder.exe started with --service as LocalSystem. Setup installs,
 ; updates and removes it; it is stopped before files are replaced (stopping it restores the network).
-; The health check and speed test use ffprobe and iperf3, which ARE bundled (their licences allow it): CI runs
+; The health check and live view use ffprobe and ffmpeg, which ARE bundled (their licences allow it): CI runs
 ; tools/fetch-tools.ps1 to put them, hash-checked, in {#SourceDir}\tools before this script is compiled.
 
 #ifndef AppVersion
@@ -56,14 +56,17 @@ Name: "{group}\Camera Finder"; Filename: "{app}\CameraFinder.exe"
 Name: "{group}\Uninstall Camera Finder"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Camera Finder"; Filename: "{app}\CameraFinder.exe"; Tasks: desktopicon
 
+[InstallDelete]
+; The speed test (iperf3) was removed in 0.8.
+Type: files; Name: "{app}\tools\iperf3.exe"
+Type: files; Name: "{app}\tools\cygwin1.dll"
+
 [Run]
 ; Automatic update "install now": Camera Finder starts the installer with /VERYSILENT /RELAUNCH=1 and closes itself.
 ; runasoriginaluser: the app must not inherit setup's administrator rights.
 Filename: "{app}\CameraFinder.exe"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
-; The speed test server must accept connections from the other laptop. Replace any old rule, then allow iperf3 itself
-; (only that program, only while it runs) on private and domain networks.
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Camera Finder speed test (iperf3)"""; Flags: runhidden; StatusMsg: "Allowing the speed test through Windows Firewall..."
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Camera Finder speed test (iperf3)"" dir=in action=allow program=""{app}\tools\iperf3.exe"" profile=private,domain enable=yes"; Flags: runhidden
+; Older versions had an iperf3 speed test with a firewall rule: remove it on upgrade.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Camera Finder speed test (iperf3)"""; Flags: runhidden
 Filename: "{app}\CameraFinder.exe"; Description: "Start Camera Finder"; Flags: nowait postinstall skipifsilent shellexec
 
 [UninstallRun]

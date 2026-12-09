@@ -184,7 +184,7 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
-      - name: Bundle ffprobe and iperf3 (hash-checked)
+      - name: Bundle ffprobe and ffmpeg (hash-checked)
         shell: pwsh
         run: ./tools/fetch-tools.ps1 -Destination publish/tools
 
