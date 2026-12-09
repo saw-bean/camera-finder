@@ -17,7 +17,7 @@ It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it
 | **Device Inventory** | Saved devices with names, types, notes, links and ports (SQLite). Follows a device by MAC when its IP changes. CSV/JSON export, JSON import. |
 | **Network Manager** | Every adapter's full configuration; isolated mode with the saved original settings and every change; add an address by hand (with conflict checks). |
 | **Browser** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. |
-| **Device & Network Diagnosis** | Check or fix a device (status, live view, ping, path, ports, change IP, clock, restart, compatibility mode for old camera plugins) and the network (link, DHCP, duplicate IPs, subnet mismatch, gateways, speed test, ARP, routes), with tips. |
+| **Device & Network Diagnosis** | Check or fix a device (status, live view, ping, path, ports, change IP, clock, restart, compatibility mode for old camera plugins) and the network (link, DHCP, duplicate IPs, subnet mismatch, gateways, ARP, routes), with tips. |
 | **Discovery History** | Every scan, and what is new or gone since the one before. |
 | **Settings** | Candidate ranges, timeouts, concurrency, extra ports, SNMP, logins, theme, trusted certificates. |
 
@@ -126,7 +126,6 @@ The camera's user name and password are needed for the log, its settings and vid
 
 **Trace** is mtr for Windows: every router on the way to the device, probed every second, with loss, last/average/best/worst delay and jitter per hop, and a sentence saying where loss starts. On a flat camera network it shows one hop — the device itself.
 
-**Speed test (iperf3)…** runs an iperf3 server on the laptop. At the other end of the cable run (the camera's location, another switch, the NVR rack), run an iperf3 client on a second laptop or phone: `iperf3 -c <laptop IP>` (add `-R` for the other direction, `-u -b 50M` for UDP loss and jitter). Each result is explained: whether it matches a gigabit, 100 Mbit/s or 10 Mbit/s link (100 Mbit/s on a gigabit run is a classic sign of a damaged pair), the UDP loss, and how many cameras the link can carry. Setup adds a Windows Firewall rule for the bundled iperf3 on private and domain networks.
 
 The Demo site has a simulated fault on several cameras (restart loop on 192.168.1.108, NVR with an old password and a slow clock on 192.168.1.64, a lossy cable on 10.0.5.40, a failing SD card on 172.16.8.30, separate ONVIF users on 192.168.1.120 — ONVIF login `onvif` / `onvif123`), so all of this can be tried without real cameras.
 

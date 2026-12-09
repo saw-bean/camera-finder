@@ -5,12 +5,11 @@ namespace CameraFinder.Core.Health;
 
 /// <summary>
 /// The helper programs the installer ships in the "tools" folder next to CameraFinder.exe (ffprobe for video
-/// checks, iperf3 for bandwidth tests). Falls back to PATH so a developer build can use installed copies.
+/// checks, ffmpeg for the live view). Falls back to PATH so a developer build can use installed copies.
 /// </summary>
 public static class ExternalTool
 {
     public const string FfprobeExe = "ffprobe";
-    public const string Iperf3Exe = "iperf3";
 
     /// <summary>Full path of the tool, or null if it cannot be found.</summary>
     public static string? Find(string name, string? baseDirectory = null)

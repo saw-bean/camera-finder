@@ -289,3 +289,50 @@ static partial class Tests
         finally { await stop(); }
     }
 }
+
+static partial class Tests
+{
+    public static async Task TestSnmpSystemReadAndSet()
+    {
+        // A fake SNMP agent on localhost: read community "public", write community "secret".
+        using var agent = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)agent.Client.LocalEndPoint!).Port;
+        var values = new Dictionary<string, string>
+        {
+            [SnmpSystem.Descr] = "Acme Switch 24P", [SnmpSystem.Contact] = "", [SnmpSystem.Name] = "sw-1", [SnmpSystem.Location] = "Rack A",
+        };
+        var sets = new List<(string Oid, string Value)>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var server = Task.Run(async () =>
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var r = await agent.ReceiveAsync(cts.Token);
+                    if (CameraFinder.Core.Health.Ber.ParseRequest(r.Buffer) is not { } req) continue;
+                    if (req.Pdu == 0xA3)
+                    {
+                        if (req.Community != "secret") continue; // wrong write community: agents stay silent
+                        foreach (var v in req.Vars) { string t = v.Text ?? ""; values[v.Oid] = t; lock (sets) sets.Add((v.Oid, t)); }
+                    }
+                    else if (req.Community != "public") continue;
+                    var reply = CameraFinder.Core.Health.Ber.ResponseMessage(req.Community, req.RequestId, 0,
+                        req.Vars.Where(v => values.ContainsKey(v.Oid)).Select(v => (v.Oid, values[v.Oid])).ToList());
+                    await agent.SendAsync(reply, r.RemoteEndPoint, cts.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+        var snmp = new SnmpClient { Port = port, Timeout = TimeSpan.FromMilliseconds(400), Retries = 0 };
+        var info = await SnmpSystem.ReadAsync(snmp, IPAddress.Loopback, new[] { "wrong", "public" }, null, CancellationToken.None);
+        Assert.True(info is { Community: "public", Name: "sw-1", Location: "Rack A", Description: "Acme Switch 24P" }, "system read with the second community");
+        string? bad = await SnmpSystem.SaveAsync(snmp, IPAddress.Loopback, "guess", info!, "sw-lobby", "Rack A", "", null, CancellationToken.None);
+        Assert.True(bad != null && bad.Contains("write community"), bad ?? "no error");
+        string? ok = await SnmpSystem.SaveAsync(snmp, IPAddress.Loopback, "secret", info!, "sw-lobby", "Rack A", "Front desk", null, CancellationToken.None);
+        Assert.Equal(null, ok, "saved");
+        lock (sets) Assert.True(sets.Contains((SnmpSystem.Name, "sw-lobby")) && sets.Contains((SnmpSystem.Contact, "Front desk")) && !sets.Any(x => x.Oid == SnmpSystem.Location), "only changed values sent");
+        cts.Cancel();
+        await server;
+    }
+}

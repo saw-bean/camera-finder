@@ -34,6 +34,10 @@ internal sealed class DeviceTools
     public Func<bool> ReuseSiteLogin { get; init; } = () => false;
     /// <summary>Saved name and notes of a device, for the Details tab.</summary>
     public Func<Device, CameraFinder.Core.Data.DeviceProfile?>? Profile { get; init; }
+    /// <summary>Saves a device's name and notes (Configure → Name &amp; notes) in the inventory.</summary>
+    public Action<CameraFinder.Core.Data.DeviceProfile>? SaveProfile { get; init; }
+    /// <summary>SNMP for Configure → System (switches, routers, printers).</summary>
+    public ISnmpClient Snmp { get; init; } = new SnmpClient();
     /// <summary>Settings: SNMP turned on (the switch-port lookup asks switches over SNMP only then).</summary>
     public Func<bool> SnmpEnabled { get; init; } = () => true;
 }
@@ -50,6 +54,8 @@ internal sealed class DevicePanel : Panel
     public event Action<Device, IPAddress?>? TraceRequested;
     /// <summary>The plain-language status of the device shown, once checked (for the device list's Status column).</summary>
     public event Action<Device, StatusSummary>? StatusChanged;
+    /// <summary>Configure → Web page → compatibility mode (old camera plugins).</summary>
+    public event Action<Device>? CompatibilityRequested;
     /// <summary>"Diagnose this device": open the Diagnosis page with it.</summary>
     public event Action<Device>? DiagnoseRequested;
     /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
@@ -70,15 +76,15 @@ internal sealed class DevicePanel : Panel
     private readonly Label _title = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 2) };
     private readonly Label _subtitle = new() { AutoSize = true, Tag = "secondary", Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _state = new() { AutoSize = true, Margin = new Padding(0, 2, 0, 8) };
-    private readonly FluentButton _open = new() { Text = "Open web page", Primary = true, MinimumSize = new Size(120, 32) };
+    private readonly FluentButton _open = new() { Text = "Open web page", Primary = true, MinimumSize = new Size(140, 34) };
     private readonly FluentButton _again = new() { Text = "↻", MinimumSize = new Size(36, 32) };
-    private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(64, 32) };
-    private readonly FluentButton _more = new() { Text = "More ▾", MinimumSize = new Size(70, 32) };
+    private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(90, 34) };
+    private readonly FluentButton _more = new() { Text = "More ▾", MinimumSize = new Size(90, 34) };
     private readonly ContextMenuStrip _moreMenu = new();
-    private readonly CameraSettingsView _settings;
+    private readonly ConfigureView _settings;
     private readonly FluentButton _copyDetails = new() { Text = "Copy details", MinimumSize = new Size(100, 30) };
     private readonly Label _measureTitle = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 6), Text = "Select a device to see its live measurements." };
-    private readonly FluentButton _fixClock = new() { Text = "Fix clock", MinimumSize = new Size(80, 32), Visible = false };
+    private readonly FluentButton _fixClock = new() { Text = "Fix clock", MinimumSize = new Size(100, 34), Visible = false };
 
     // Recorders: every channel, whether its camera sends video and whether it is recorded.
     private const string TabChannels = "Channels";
@@ -109,7 +115,7 @@ internal sealed class DevicePanel : Panel
     private readonly PictureBox _liveBox = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Height = 250, Margin = new Padding(0, 8, 0, 6) };
     private readonly Label _liveNote = new() { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _livePlay = new() { Text = "Play", Primary = true, MinimumSize = new Size(80, 32) };
-    private readonly ComboBox _liveStream = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(6, 4, 3, 3) };
+    private readonly ComboBox _liveStream = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Margin = new Padding(6, 4, 3, 3) };
     private readonly FfmpegLivePreview? _preview = FfmpegLivePreview.Find();
     private CancellationTokenSource? _previewCts;
     private string? _workingUrl;          // the stream address that is known to play
@@ -122,8 +128,8 @@ internal sealed class DevicePanel : Panel
 
     private readonly FlowLayoutPanel _loginRow = new() { AutoSize = true, WrapContents = true, Visible = false, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _loginNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 4, 0, 2) };
-    private readonly TextBox _user = new() { Width = 110, PlaceholderText = "user", Margin = new Padding(0, 4, 3, 3) };
-    private readonly TextBox _password = new() { Width = 110, PlaceholderText = "password", UseSystemPasswordChar = true, Margin = new Padding(3, 4, 3, 3) };
+    private readonly TextBox _user = new() { Width = 170, PlaceholderText = "user", Margin = new Padding(0, 4, 3, 3) };
+    private readonly TextBox _password = new() { Width = 170, PlaceholderText = "password", UseSystemPasswordChar = true, Margin = new Padding(3, 4, 3, 3) };
     private readonly FluentButton _useLogin = new() { Text = "Use", Primary = true, MinimumSize = new Size(60, 32) };
 
     private readonly Label _pathTitle = Heading("Path (trace)");
@@ -134,7 +140,7 @@ internal sealed class DevicePanel : Panel
     private readonly Sparkline _portGraph = new() { Height = 56, Margin = new Padding(0, 2, 0, 4), Visible = false };
     private readonly FlowLayoutPanel _snmpRow = new() { AutoSize = true, WrapContents = true, Visible = false, FlowDirection = FlowDirection.TopDown, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _snmpNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 2, 0, 2) };
-    private readonly TextBox _community = new() { Width = 160, PlaceholderText = "SNMP community", Margin = new Padding(0, 4, 3, 3) };
+    private readonly TextBox _community = new() { Width = 220, PlaceholderText = "SNMP community", Margin = new Padding(0, 4, 3, 3) };
     private readonly FluentButton _useCommunity = new() { Text = "Use", Primary = true, MinimumSize = new Size(60, 32) };
     private readonly Label _delayTitle = Heading("Live view delay");
     private readonly Label _delay = new() { AutoSize = true, MaximumSize = new Size(400, 0), Margin = new Padding(0, 0, 0, 4) };
@@ -148,13 +154,13 @@ internal sealed class DevicePanel : Panel
     private readonly LinkLabel _changeUrl = new() { Text = "Change", AutoSize = true, Margin = new Padding(0, 0, 0, 0) };
     private readonly FlowLayoutPanel _urlLine = new() { AutoSize = true, WrapContents = true, Visible = false, Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _findUrl = new() { Text = "Find automatically", MinimumSize = new Size(120, 32) };
-    private readonly ComboBox _streams = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(0, 0, 0, 0) };
+    private readonly ComboBox _streams = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Margin = new Padding(0, 0, 0, 0) };
     private readonly Label _kbps = new() { AutoSize = true, Text = "-", Margin = new Padding(0, 4, 0, 0) };
     private readonly Label _bwDetails = new() { AutoSize = true, MaximumSize = new Size(400, 0), Tag = "secondary", Margin = new Padding(0, 0, 0, 4) };
     private readonly Sparkline _graph = new() { Height = 70, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 6) };
     private readonly FlowLayoutPanel _urlRow = new() { AutoSize = true, WrapContents = true, Visible = false, FlowDirection = FlowDirection.TopDown, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _urlNote = new() { AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(0, 4, 0, 2) };
-    private readonly ComboBox _url = new() { Width = 300, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 4, 3, 3) };
+    private readonly ComboBox _url = new() { Width = 460, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 4, 3, 3) };
     private readonly FluentButton _useUrl = new() { Text = "Use", Primary = true, MinimumSize = new Size(60, 32) };
     private readonly Label _video = new() { AutoSize = true, MaximumSize = new Size(400, 0), Margin = new Padding(0, 2, 0, 8) };
 
@@ -238,7 +244,8 @@ internal sealed class DevicePanel : Panel
         toDiagnosis.LinkClicked += (_, _) => { if (_device != null) DiagnoseRequested?.Invoke(_device); };
         Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList, toDiagnosis));
         Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveStream), _liveNote));
-        _settings = new CameraSettingsView(Target, msg => _tools?.Log(msg), (d, ip) => AddressChanged?.Invoke(d, ip));
+        _settings = new ConfigureView(Target, () => _tools, (d, ip) => AddressChanged?.Invoke(d, ip),
+            d => OpenWebPage?.Invoke(d), d => CompatibilityRequested?.Invoke(d));
         _settings.Dock = DockStyle.Fill;
         _pages[TabSettings] = _settings;
         _settings.Visible = false;
@@ -246,9 +253,19 @@ internal sealed class DevicePanel : Panel
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
         _copyDetails.Click += (_, _) => { UpdateDetails(force: true); Ui.Copy(_details.Text); };
-        Page(TabDetails, Stack(new Padding(16, 10, 16, 10), fillLast: false, _copyDetails, _details));
+        // Details: the text fills the tab (no fixed-height box).
+        var detailsPage = new Panel { Dock = DockStyle.Fill, Visible = false, Padding = new Padding(16, 10, 16, 12) };
+        var detailsTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
+        detailsTop.Controls.Add(_copyDetails);
+        _details.Dock = DockStyle.Fill;
+        _details.MinimumSize = Size.Empty;
+        detailsPage.Controls.Add(_details);
+        detailsPage.Controls.Add(detailsTop);
+        _pages[TabDetails] = detailsPage;
+        _tabStrip.Add(TabDetails);
         _channelsAgain.Click += (_, _) => _ = CheckRecorderAsync();
         var measurements = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
+        measurements.Resize += (_, _) => FitText();
         measurements.Controls.Add(Stack(new Padding(4, 6, 16, 10), fillLast: false,
             _measureTitle, bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video, _delayTitle, _delay, _flash,
             _portTitle, _portKbps, _port, _snmpRow, _portGraph, _pathTitle, _path,
@@ -256,6 +273,8 @@ internal sealed class DevicePanel : Panel
         DeviceMeasurements = measurements;
         foreach (var pg in _pages.Values) Controls.Add(pg);
         Controls.Add(top);
+        _top = top;
+        Resize += (_, _) => FitText();
         _tabStrip.Selected += name =>
         {
             foreach (var (n, pg) in _pages) pg.Visible = n == name;
@@ -332,6 +351,26 @@ internal sealed class DevicePanel : Panel
         Clear();
     }
 
+    private Control? _top;
+
+    /// <summary>
+    /// Sizes follow the window: text wraps at the width there is (not at a fixed 330-420 px), and on a wide screen the
+    /// content keeps a readable width, centred, instead of running across the whole monitor.
+    /// </summary>
+    private void FitText()
+    {
+        const int MaxContent = 1040;
+        int side = Math.Max(0, (ClientSize.Width - MaxContent) / 2);
+        if (_top != null) _top.Padding = new Padding(16 + side, 12, 16 + side, 0);
+        foreach (var (name, page) in _pages)
+            if (name != TabSettings && name != TabDetails) page.Padding = new Padding(side, 0, side, 0);
+        int panelText = Math.Clamp(Math.Min(ClientSize.Width, MaxContent) - 48, 360, 980);
+        foreach (var l in new[] { _reachNote, _loginNote, _channelsNote, _liveNote }) l.MaximumSize = new Size(panelText, 0);
+        int measure = Math.Clamp((DeviceMeasurements?.ClientSize.Width ?? 600) - 48, 360, 980);
+        foreach (var l in new[] { _path, _port, _snmpNote, _delay, _videoStatus, _bwDetails, _urlNote, _video }) l.MaximumSize = new Size(measure, 0);
+        _urlText.MaximumSize = new Size(Math.Max(300, measure - 80), 0);
+    }
+
     private const string LoginPrompt = "The camera's user name and password (the ones for its web page). Used for its details and video:";
 
     /// <summary>Rows stacked top to bottom; the last one fills the rest when <paramref name="fillLast"/>.</summary>
@@ -376,6 +415,7 @@ internal sealed class DevicePanel : Panel
         _graph.BackColor = Theme.Card;
         if (Theme.Icons != null) { _again.Font = Theme.Icons; _again.Text = "\uE72C"; } // Refresh icon
         _banner.ApplyTheme();
+        _settings.ApplyTheme();
         _measureTitle.Font = Theme.Subtitle;
         _tabStrip.Invalidate();
         _liveNote.ForeColor = Theme.TextSecondary;
@@ -448,7 +488,7 @@ internal sealed class DevicePanel : Panel
         _measureTitle.Text = $"Live measurements of {(string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description + " (" + d.Ip + ")")}";
         bool camera = _isCamera || d.Kind == DeviceKind.Camera;
         _tabStrip.SetVisible(TabLive, camera);
-        _tabStrip.SetVisible(TabSettings, camera);
+        _tabStrip.SetVisible(TabSettings, true);
         _tabStrip.SetVisible(TabChannels, d.Category == DeviceCategory.Recorder);
         if (!_tabStrip.IsShown(_tabStrip.Current ?? TabOverview)) _tabStrip.Select(TabOverview);
         UpdateDetails();
@@ -508,7 +548,7 @@ internal sealed class DevicePanel : Panel
         {
             _tabStrip.Visible = true;
             _tabStrip.SetVisible(TabLive, _device.Kind == DeviceKind.Camera);
-            _tabStrip.SetVisible(TabSettings, _device.Kind == DeviceKind.Camera);
+            _tabStrip.SetVisible(TabSettings, true);
             _tabStrip.SetVisible(TabChannels, _device.Category == DeviceCategory.Recorder);
             _tabStrip.Select(_lastTab);
         }
@@ -611,7 +651,7 @@ internal sealed class DevicePanel : Panel
             bool camera = d.Kind == DeviceKind.Camera || customUrl != null;
             _isCamera = camera;
             _tabStrip.SetVisible(TabLive, camera);
-            _tabStrip.SetVisible(TabSettings, camera);
+            _tabStrip.SetVisible(TabSettings, true);
             _login = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Onvif) : null);
             _videoLogin = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Video) : null);
             var check = tools.Health();

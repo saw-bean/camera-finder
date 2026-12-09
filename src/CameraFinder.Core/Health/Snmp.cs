@@ -35,8 +35,9 @@ public interface ISnmpClient
 }
 
 /// <summary>
-/// SNMP v2c client (read-only: GET, GETNEXT, GETBULK) over UDP, written against RFC 3416 with the minimal BER needed.
-/// Used to read switch port counters; it never writes (no SET).
+/// SNMP v2c client over UDP, written against RFC 3416 with the minimal BER needed: GET, GETNEXT, GETBULK to read
+/// (switch port counters, system information), and SET only when the user saves a device's name, location or contact
+/// in Configure, with the write community the user typed.
 /// </summary>
 public sealed class SnmpClient : ISnmpClient
 {
@@ -69,6 +70,44 @@ public sealed class SnmpClient : ISnmpClient
             if (done) break;
         }
         return result;
+    }
+
+    /// <summary>
+    /// SET text values (sysName, sysLocation, sysContact…). Null on success, else why it failed in plain words
+    /// (no answer usually means a wrong write community: SNMP agents ignore those silently).
+    /// </summary>
+    public async Task<string?> SetAsync(IPAddress agent, string community, IReadOnlyList<(string Oid, string Value)> values, IPAddress? source, CancellationToken ct)
+    {
+        int requestId = RandomNumberGenerator.GetInt32(1, int.MaxValue);
+        byte[] packet = Ber.SetMessage(community, requestId, values);
+        using var udp = new UdpClient(new IPEndPoint(source ?? IPAddress.Any, 0));
+        for (int attempt = 0; attempt <= Retries; attempt++)
+        {
+            await udp.SendAsync(packet, new IPEndPoint(agent, Port), ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(Timeout);
+            try
+            {
+                while (true)
+                {
+                    var r = await udp.ReceiveAsync(limit.Token);
+                    if (!r.RemoteEndPoint.Address.Equals(agent)) continue;
+                    var parsed = Ber.ParseResponse(r.Buffer);
+                    if (parsed == null || parsed.Value.RequestId != requestId) continue;
+                    return parsed.Value.ErrorStatus switch
+                    {
+                        0 => null,
+                        4 or 17 => "the device does not allow changing that over SNMP (read-only)",
+                        6 or 16 => "that community is not allowed to make changes",
+                        1 or 7 or 8 or 10 => "the device rejected the value (too long or not allowed)",
+                        var e => $"the device refused it (SNMP error {e})",
+                    };
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            catch (SocketException) { return "the device does not answer SNMP"; }
+        }
+        return "no answer: the write community is probably wrong (devices stay silent then), or SNMP writing is off";
     }
 
     private async Task<IReadOnlyList<SnmpVar>?> RequestAsync(IPAddress agent, string community, byte pdu, IReadOnlyList<string> oids,
@@ -121,6 +160,54 @@ public static class Ber
         var varbinds = oids.Select(o => Tlv(0x30, Concat(Tlv(0x06, EncodeOid(o)), new byte[] { 0x05, 0x00 }))).ToArray();
         var pduBody = Concat(Int(requestId), Int(a), Int(b), Tlv(0x30, Concat(varbinds)));
         return Tlv(0x30, Concat(Int(1 /* v2c */), Tlv(0x04, Encoding.ASCII.GetBytes(community)), Tlv(pdu, pduBody)));
+    }
+
+    /// <summary>A SetRequest (PDU 0xA3) with text (OCTET STRING) values.</summary>
+    public static byte[] SetMessage(string community, int requestId, IReadOnlyList<(string Oid, string Value)> values)
+    {
+        var varbinds = values.Select(v => Tlv(0x30, Concat(Tlv(0x06, EncodeOid(v.Oid)), Tlv(0x04, Encoding.UTF8.GetBytes(v.Value))))).ToArray();
+        var pduBody = Concat(Int(requestId), Int(0), Int(0), Tlv(0x30, Concat(varbinds)));
+        return Tlv(0x30, Concat(Int(1 /* v2c */), Tlv(0x04, Encoding.ASCII.GetBytes(community)), Tlv(0xA3, pduBody)));
+    }
+
+    /// <summary>Reads any SNMP message: its PDU type, request id and variables (for tests and fakes).</summary>
+    public static (byte Pdu, string Community, int RequestId, IReadOnlyList<SnmpVar> Vars)? ParseRequest(byte[] data)
+    {
+        try
+        {
+            int i = 0;
+            var msg = Read(data, ref i, 0x30);
+            int j = 0;
+            Read(msg, ref j, 0x02);
+            string community = Encoding.ASCII.GetString(Read(msg, ref j, 0x04));
+            byte tag = msg[j];
+            var pdu = Read(msg, ref j, tag);
+            int k = 0;
+            int id = (int)(long)new BigInteger(Read(pdu, ref k, 0x02), isUnsigned: false, isBigEndian: true);
+            Read(pdu, ref k, 0x02);
+            Read(pdu, ref k, 0x02);
+            var list = Read(pdu, ref k, 0x30);
+            var vars = new List<SnmpVar>();
+            int m = 0;
+            while (m < list.Length)
+            {
+                var vb = Read(list, ref m, 0x30);
+                int n = 0;
+                string oid = DecodeOid(Read(vb, ref n, 0x06));
+                byte t = vb[n];
+                vars.Add(new SnmpVar(oid, t, Read(vb, ref n, t)));
+            }
+            return (tag, community, id, vars);
+        }
+        catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or FormatException or OverflowException) { return null; }
+    }
+
+    /// <summary>A GetResponse (PDU 0xA2) with text values, for fakes in tests.</summary>
+    public static byte[] ResponseMessage(string community, int requestId, int errorStatus, IReadOnlyList<(string Oid, string Value)> values)
+    {
+        var varbinds = values.Select(v => Tlv(0x30, Concat(Tlv(0x06, EncodeOid(v.Oid)), Tlv(0x04, Encoding.UTF8.GetBytes(v.Value))))).ToArray();
+        var pduBody = Concat(Int(requestId), Int(errorStatus), Int(0), Tlv(0x30, Concat(varbinds)));
+        return Tlv(0x30, Concat(Int(1), Tlv(0x04, Encoding.ASCII.GetBytes(community)), Tlv(0xA2, pduBody)));
     }
 
     public readonly record struct Response(int RequestId, int ErrorStatus, IReadOnlyList<SnmpVar> Vars);

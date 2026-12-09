@@ -74,7 +74,6 @@ internal sealed class MainForm : Form, IShell
 
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private readonly DevicePanel _panel = new();
-    private readonly FluentButton _speed = Btn("Speed test (iperf3)…");
     private readonly FluentButton _export = Btn("Export CSV…");
     private readonly FluentButton _removeIps = Btn("Restore network");
     private readonly ToolStripStatusLabel _npcap = new() { Margin = new Padding(12, 3, 0, 2) };
@@ -288,7 +287,6 @@ internal sealed class MainForm : Form, IShell
         tips.SetToolTip(_safeMode, "Safe mode: only listen and send discovery requests. Never changes the laptop's network and never sweeps. " +
             "Use on sensitive client networks.");
         tips.SetToolTip(_demo, "Scans a simulated site with devices in several IP ranges. Sends nothing and changes nothing - for training.");
-        tips.SetToolTip(_speed, "Run a bandwidth test server (iperf3) on this laptop, for an iperf3 client at the other end of a cable run.");
         tips.SetToolTip(_removeIps, "End isolated mode: remove every address and route Camera Finder added and put the Ethernet adapter back as it was.");
         tips.SetToolTip(_refresh, "Reload the list of network adapters.");
 
@@ -343,7 +341,7 @@ internal sealed class MainForm : Form, IShell
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var listButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
-        listButtons.Controls.AddRange(new Control[] { _speed, _export, _removeIps });
+        listButtons.Controls.AddRange(new Control[] { _export, _removeIps });
         bottom.Controls.Add(new Panel { Height = 1, Dock = DockStyle.Fill }, 0, 0);
         bottom.Controls.Add(listButtons, 1, 0);
 
@@ -498,8 +496,8 @@ internal sealed class MainForm : Form, IShell
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
         _panel.DiagnoseRequested += d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); };
         _panel.StatusChanged += ReportStatus;
+        _panel.CompatibilityRequested += d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/");
         _sweeper = new StatusSweeper(() => _panel.Tools, ReportStatus);
-        _speed.Click += (_, _) => new SpeedTestWindow(this).Show(this);
         _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
         _npcap.Click += (_, _) => { if (_npcap.IsLink) OpenWeb(PassiveListener.NpcapDownloadUrl, external: true); };
@@ -947,7 +945,7 @@ internal sealed class MainForm : Form, IShell
                 Reach = Reach, IsTemporary = _ => false, Health = () => new HealthCheck(demo, demo, demo, demo), Live = demo,
                 DemoLogin = new Credentials("admin", "demo"), SafeMode = () => _safeMode.Checked, Log = AppendLog,
                 Switches = new SwitchDirectory(new DemoSwitch()), SwitchCandidates = Candidates, SourceFor = SourceFor, Communities = Communities,
-                Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)),
+                Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)), SaveProfile = SaveProfile, Snmp = new DemoSwitch(),
             };
         }
         return new DeviceTools
@@ -968,6 +966,7 @@ internal sealed class MainForm : Form, IShell
             ReuseSiteLogin = () => _svc.Settings.ReuseSiteLogin,
             SnmpEnabled = () => _svc.Settings.SnmpEnabled,
             Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)),
+            SaveProfile = SaveProfile,
         };
     }
 
@@ -1073,6 +1072,16 @@ internal sealed class MainForm : Form, IShell
             "and plays it to measure bandwidth (a login is needed for that).";
         var r = MessageBox.Show(this, text + "\n\nCopy the base address?", "RTSP information", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (r == DialogResult.Yes) Ui.Copy($"rtsp://{d.Ip}:554/");
+    }
+
+    /// <summary>Configure → Name &amp; notes: save in the inventory and show the new name in the list.</summary>
+    private void SaveProfile(DeviceProfile p)
+    {
+        var saved = _svc.Store.Save(p);
+        AppendLog($"Saved {saved.DisplayName} ({saved.Ip}) in the inventory.");
+        _profiles = LoadProfiles();
+        if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == saved.Ip) is { } dev) UpsertRow(dev);
+        _inventory.Reload();
     }
 
     private void EditProfile(Device d)

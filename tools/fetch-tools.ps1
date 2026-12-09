@@ -1,7 +1,6 @@
 # Downloads the helper programs the installer ships in the "tools" folder and checks each download against a
 # pinned SHA-256, so a changed or tampered file fails the build instead of being shipped.
 #   ffprobe.exe, ffmpeg.exe  (FFmpeg, GPL v3, static build from gyan.dev) - video checks and the in-app live view
-#   iperf3.exe + cygwin1.dll (iperf3 BSD-3, Cygwin LGPL v3, build by ar51an) - the speed test server
 # Usage: pwsh tools/fetch-tools.ps1 -Destination publish/tools
 # To update: change the URL and put the new file's SHA-256 (GitHub shows it on the release page) below.
 param([string]$Destination = "publish/tools")
@@ -16,13 +15,6 @@ $downloads = @(
         Sha256 = '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba'
         Files  = @{ 'ffmpeg-9.0.2-essentials_build/bin/ffprobe.exe' = 'ffprobe.exe'; 'ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe' = 'ffmpeg.exe'; 'ffmpeg-9.0.2-essentials_build/LICENSE' = 'licenses/FFmpeg-LICENSE.txt' }
         Source = 'FFmpeg 9.0.2 source: https://github.com/FFmpeg/FFmpeg/commit/946fcce07b (build: https://www.gyan.dev/ffmpeg/builds/)'
-    },
-    @{
-        Name   = 'iperf3'
-        Url    = 'https://github.com/ar51an/iperf3-win-builds/releases/download/3.22/iperf-3.22-win64.zip'
-        Sha256 = 'c9feabb3d721039508ccb81f74c2ada3ae11b9e75d33d24510573c2aa21da420'
-        Files  = @{ 'iperf3.exe' = 'iperf3.exe'; 'cygwin1.dll' = 'cygwin1.dll' }
-        Source = 'iperf3 3.22 source: https://github.com/esnet/iperf/releases/tag/3.22 ; Cygwin source: https://cygwin.com/ (build: https://github.com/ar51an/iperf3-win-builds)'
     }
 )
 
