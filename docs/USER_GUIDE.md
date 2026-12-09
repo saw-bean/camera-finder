@@ -33,15 +33,23 @@ port back exactly as it was.
    isolated mode on that port. (Tick *Don't ask again* if you like.)
 3. The list fills in. *Type* says what each device is, with "Possibly ..." when the evidence is thin. Right-click
    → **View details** shows why.
-4. Double-click a device (or right-click → **Open web interface**). Its web page opens in the **Browser** page.
+4. Click a device to open it: its status, live view and settings. **Open web page** opens its web page in the **Browser**.
    The panel on the right shows how the device is doing. See *The device panel* below.
 5. Configure the device. Use **Save device profile / notes…** to remember it for next time.
 6. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
-## The device panel (right side)
+## The device list and the device view
 
-Click a device in the list and the panel on the right checks it automatically.
+The list fills the page. Its **Status** column says how each device is doing, in plain words. After a scan, every
+device is checked in the background a few at a time: online, login, clock, what the camera's own log shows (restarts,
+dropped links), and anything else the health check finds. For example: "✓ Online, no problems found", "! The camera's
+clock is 3 hours behind", "✕ The camera's link is running at only 10 Mbit/s". Hover over the status for the full
+sentence and what to do. Problems are also written to the Activity log. A device in another address range shows
+"open it to check it". The background check never adds a temporary IP; opening the device does.
+
+**Click a device** to open it full-page (the device view). **← All devices** goes back to the list. A device with no
+IP ("Has no IP") is given one when you click it. The device view checks the device fully, video included:
 
 - **At the top** is the device's name and what it is (camera, switch, computer…), then one sentence in plain words
   about how it is doing:
@@ -72,7 +80,7 @@ Click a device in the list and the panel on the right checks it automatically.
 The numbers and graphs (bandwidth, stream address, delay, switch port, path, full diagnosis) are not in the panel:
 they're on the **Diagnosis** page, under **This device**. The link at the bottom of Overview goes there.
 
-Double-click a device to open its web page.
+Click a device to open it; **Open web page** is its first button.
 
 ### Camera pages that ask for a plugin (webplugin.exe)
 
@@ -184,11 +192,11 @@ column.
 
 To reach one:
 
-1. Double-click it (or right-click → **Give it an address (DHCP)…**).
+1. Click it (or right-click → **Give it an address (DHCP)…**).
 2. Camera Finder starts isolated mode if needed, joins a free private range (e.g. `192.168.254.0/24`) on the Ethernet
    port, and answers **that device's MAC only** with an address such as `192.168.254.100`.
 3. The device takes it the next time it asks - usually within a minute; power-cycling it makes it ask at once.
-4. The row turns into a normal device, is checked (ports, web page, type) and selected. Double-click it and press **Open web
+4. The row turns into a normal device, is checked (ports, web page, type) and selected. Click it and press **Open web
    page** to **set its permanent address there** (or with the maker's software, e.g. KT-Finder / EntraPass).
 
 Looking for a particular one? Type its MAC, or just the last digits from its label (e.g. `3A0719`), in

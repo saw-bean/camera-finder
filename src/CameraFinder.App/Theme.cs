@@ -462,6 +462,7 @@ internal sealed class FluentListView : ListView
         if (e.Item is null || e.SubItem is null) return;
         bool highlight = e.ColumnIndex == HighlightColumn && !e.Item.ForeColor.IsEmpty && e.Item.ForeColor != Theme.Text;
         var color = highlight ? e.Item.ForeColor : Theme.Text;
+        if (!e.Item.UseItemStyleForSubItems && e.SubItem.Tag is Color own) color = own; // e.g. the Status column
         var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 10), e.Bounds.Height);
         TextRenderer.DrawText(e.Graphics, e.SubItem.Text, highlight ? Theme.BodyStrong : Font, r, color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);

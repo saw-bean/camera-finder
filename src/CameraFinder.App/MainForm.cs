@@ -248,9 +248,10 @@ internal sealed class MainForm : Form, IShell
 
     // Column share of the list width (percent). Columns are re-fitted whenever the list is resized,
     // so the whole table is visible without a horizontal scroll bar.
+    private const int ColName = 1, ColType = 2, ColStatus = 3, ColMaker = 4, ColMac = 5, ColPorts = 6;
     private static readonly (string Name, int Share)[] ColumnShares =
     {
-        ("IP address", 11), ("Name / model", 20), ("Type", 14), ("Manufacturer", 17), ("MAC", 13), ("Ports", 12), ("Found by", 13),
+        ("IP address", 11), ("Name / model", 18), ("Type", 12), ("Status", 30), ("Manufacturer", 13), ("MAC", 10), ("Ports", 6),
     };
 
     private void BuildLayout()
@@ -318,9 +319,19 @@ internal sealed class MainForm : Form, IShell
         var deviceCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(2) };
         deviceCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         deviceCard.Controls.Add(_panel, 0, 0);
-        var listAndDevice = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 10, FixedPanel = FixedPanel.Panel2 };
-        listAndDevice.Panel1.Controls.Add(devicesCard);
-        listAndDevice.Panel2.Controls.Add(deviceCard);
+        // The list fills the page; clicking a device opens it full-page in its place, with Back to the list.
+        var back = Ui.Btn("← All devices", minWidth: 120);
+        back.Click += (_, _) => ShowList();
+        var backBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 8, 10, 0) };
+        backBar.Controls.Add(back);
+        deviceCard.Dock = DockStyle.Fill;
+        _deviceView.Controls.Add(deviceCard);
+        _deviceView.Controls.Add(backBar);
+        _deviceView.Visible = false;
+        var listAndDevice = new Panel { Dock = DockStyle.Fill };
+        listAndDevice.Controls.Add(devicesCard);
+        listAndDevice.Controls.Add(_deviceView);
+        _devicesCard = devicesCard;
 
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 10 };
         split.Panel1.Controls.Add(listAndDevice);
@@ -377,8 +388,6 @@ internal sealed class MainForm : Form, IShell
             _nav.Compact = ClientSize.Width < 1280;
             _nav.Select(_discovery);
             split.SplitterDistance = (int)(split.Height * 0.78);
-            listAndDevice.SplitterDistance = Math.Max(300, listAndDevice.Width - 470);
-            if (listAndDevice.Width > 700) listAndDevice.Panel2MinSize = 380; // only once it has its real width (WinForms throws otherwise)
             FitColumns();
         };
     }
@@ -473,17 +482,23 @@ internal sealed class MainForm : Form, IShell
         _stop.Click += (_, _) => _cts?.Cancel();
         _find.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _scan.Enabled) { e.SuppressKeyPress = true; _scan.PerformClick(); } };
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
-        _list.DoubleClick += async (_, _) =>
+        // Click a device: open it full-page. A device with no IP: give it one.
+        _list.MouseClick += async (_, e) =>
         {
-            if (SelectedWaiting() is { LeasedIp: null } c) await GiveAddressAsync(c);
-            else await OpenSelectedAsync();
+            if (e.Button != MouseButtons.Left || _list.GetItemAt(e.X, e.Y) is not { } it) return;
+            if (it.Tag is Device d) ShowDeviceView(d);
+            else if (it.Tag is DhcpClient { LeasedIp: null } c) await GiveAddressAsync(c);
         };
+        _list.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && Selected() is { } d) { e.SuppressKeyPress = true; ShowDeviceView(d); } };
+        _list.ShowItemToolTips = true;
         _list.ColumnClick += (_, e) => Sort(e.Column);
         _panel.OpenWebPage += async _ => await OpenSelectedAsync();
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
         _panel.DiagnoseRequested += d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); };
+        _panel.StatusChanged += ReportStatus;
+        _sweeper = new StatusSweeper(() => _panel.Tools, ReportStatus);
         _speed.Click += (_, _) => new SpeedTestWindow(this).Show(this);
         _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
@@ -698,6 +713,10 @@ internal sealed class MainForm : Form, IShell
         _scanAdapter = adapter;
         _profiles = LoadProfiles();
 
+        _sweeper?.Stop();
+        _plain.Clear();
+        _logged.Clear();
+        ShowList();
         _panel.Tools = CreateDeviceTools();
         _list.Items.Clear();
         UpdateDeviceCount();
@@ -816,16 +835,61 @@ internal sealed class MainForm : Form, IShell
             _list.Items.Add(item);
         }
         var profile = _profiles.GetValueOrDefault(ProfileKey(d));
-        item.SubItems[1].Text = profile?.FriendlyName is { Length: > 0 } fn ? $"★ {fn}" : d.Description;
-        item.SubItems[2].Text = d.ConflictingMacs.Count > 0 ? "IP CONFLICT" : d.CategoryText;
-        item.SubItems[3].Text = d.Vendor ?? "";
-        item.SubItems[4].Text = d.Mac ?? "";
-        item.SubItems[5].Text = d.OpenPortsText;
-        item.SubItems[6].Text = d.UnreachableReason != null ? "Not reachable - " + d.UnreachableReason : d.FoundBy;
+        item.SubItems[ColName].Text = profile?.FriendlyName is { Length: > 0 } fn ? $"★ {fn}" : d.Description;
+        item.SubItems[ColType].Text = d.ConflictingMacs.Count > 0 ? "IP CONFLICT" : d.CategoryText;
+        item.SubItems[ColMaker].Text = d.Vendor ?? "";
+        item.SubItems[ColMac].Text = d.Mac ?? "";
+        item.SubItems[ColPorts].Text = d.OpenPortsText;
+        item.UseItemStyleForSubItems = false;
+        var status = item.SubItems[ColStatus];
+        if (d.ConflictingMacs.Count > 0) SetStatus(status, StatusLevel.Problem, $"✕ Two devices use this IP ({string.Join(", ", d.ConflictingMacs)})",
+            "Give one of them another address (right-click → Camera → Change IP address).");
+        else if (d.UnreachableReason != null) SetStatus(status, StatusLevel.Info, "Not reachable - " + d.UnreachableReason, null);
+        else if (_plain.TryGetValue(d, out var known))
+        {
+            SetStatus(status, known.Level, PlainStatus.Short(known), null);
+            item.ToolTipText = known.Headline + (known.Advice != null ? "\n→ " + known.Advice : "");
+        }
+        else SetStatus(status, StatusLevel.Checking, _stop.Enabled ? "… Found, checks when the scan ends" : "… Checking", null);
         item.ForeColor = d.ConflictingMacs.Count > 0 ? Theme.Bad : d.UnreachableReason != null ? Theme.TextSecondary : d.Kind == DeviceKind.Camera ? Theme.CameraText : Theme.Text;
         UpdateDeviceCount();
         UpdateButtons();
     }
+
+    // ------------------------------------------------------------------ Status column (plain words)
+
+    private readonly Dictionary<Device, StatusSummary> _plain = new(ReferenceEqualityComparer.Instance);
+    private StatusSweeper? _sweeper;
+
+    private static void SetStatus(ListViewItem.ListViewSubItem cell, StatusLevel level, string text, string? tip)
+    {
+        cell.Text = text;
+        cell.Tag = level switch
+        {
+            StatusLevel.Good => Theme.Good,
+            StatusLevel.Attention => Theme.Warn,
+            StatusLevel.Problem => Theme.Bad,
+            _ => Theme.TextSecondary,
+        };
+    }
+
+    /// <summary>A status worked out by the background check or by the device view (which also checks the video).</summary>
+    private void ReportStatus(Device d, StatusSummary s)
+    {
+        if (InvokeRequired) { try { BeginInvoke(() => ReportStatus(d, s)); } catch (InvalidOperationException) { } return; }
+        _plain[d] = s;
+        if (_rows.TryGetValue(d.Ip.ToString(), out var item) && ReferenceEquals(item.Tag, d))
+        {
+            SetStatus(item.SubItems[ColStatus], s.Level, PlainStatus.Short(s), s.Headline + (s.Advice != null ? "\n→ " + s.Advice : ""));
+            item.ToolTipText = s.Headline + (s.Advice != null ? "\n→ " + s.Advice : "");
+            _list.Invalidate(item.Bounds);
+        }
+        // Worth a line in the activity log when something is wrong (once per device and message).
+        if (s.Level is StatusLevel.Problem or StatusLevel.Attention && _logged.Add($"{d.Ip}|{s.Headline}"))
+            AppendLog($"{d.Ip}: {s.Headline}" + (s.Advice != null ? $" → {s.Advice}" : ""));
+    }
+
+    private readonly HashSet<string> _logged = new();
 
     private Device? Selected() => _list.SelectedItems.Count == 1 ? _list.SelectedItems[0].Tag as Device : null;
 
@@ -836,6 +900,27 @@ internal sealed class MainForm : Form, IShell
     private void UpdateButtons() => _panel.ShowDevice(Selected(), scanning: _stop.Enabled);
 
     /// <summary>How the device panel reaches and checks devices during this scan: the real network, or the demo site.</summary>
+    // ------------------------------------------------------------------ list ↔ full-page device view
+
+    private readonly Panel _deviceView = new() { Dock = DockStyle.Fill };
+    private Control? _devicesCard;
+
+    private void ShowDeviceView(Device d)
+    {
+        if (!ReferenceEquals(Selected(), d)) SelectRow(d);
+        if (_devicesCard != null) _devicesCard.Visible = false;
+        _deviceView.Visible = true;
+        _deviceView.BringToFront();
+    }
+
+    private void ShowList()
+    {
+        _deviceView.Visible = false;
+        if (_devicesCard != null) _devicesCard.Visible = true;
+        _list.Focus();
+        if (_list.SelectedItems.Count == 1) _list.SelectedItems[0].EnsureVisible();
+    }
+
     private DeviceTools CreateDeviceTools()
     {
         const string CommunityKey = "snmp:community";
@@ -1102,13 +1187,15 @@ internal sealed class MainForm : Form, IShell
         string? vendor = OuiDatabase.Default.Lookup(c.Mac);
         var (type, _) = DeviceClassifier.Describe(c, vendor);
         item.Text = c.LeasedIp ?? "no IP";
-        item.SubItems[1].Text = c.Hostname ?? c.VendorClass ?? "";
-        item.SubItems[2].Text = type;
-        item.SubItems[3].Text = vendor ?? "";
-        item.SubItems[4].Text = c.Mac;
-        item.SubItems[5].Text = "";
-        item.SubItems[6].Text = c.LeasedIp != null ? $"Got {c.LeasedIp} from Camera Finder (DHCP)" :
-            _dhcp?.IsApproved(c.Mac) == true ? "Waiting for it to ask again (DHCP)…" : "Has no IP - asking for one (DHCP)";
+        item.SubItems[ColName].Text = c.Hostname ?? c.VendorClass ?? "";
+        item.SubItems[ColType].Text = type;
+        item.SubItems[ColMaker].Text = vendor ?? "";
+        item.SubItems[ColMac].Text = c.Mac;
+        item.SubItems[ColPorts].Text = "";
+        item.UseItemStyleForSubItems = false;
+        SetStatus(item.SubItems[ColStatus], StatusLevel.Attention, c.LeasedIp != null ? $"Got {c.LeasedIp} from Camera Finder (DHCP)" :
+            _dhcp?.IsApproved(c.Mac) == true ? "Waiting for it to ask again (DHCP)…" : "! Has no IP: click to give it one",
+            "It is asking for an address. Click it (or right-click → Give it an address) to give it one.");
         item.ForeColor = Theme.Warn;
         UpdateDeviceCount();
     }
@@ -1319,7 +1406,11 @@ internal sealed class MainForm : Form, IShell
         _listen.Enabled = !scanning;
         if (!scanning) _progress.Value = 0;
         _progress.Visible = scanning;
-        if (!scanning) _panel.ScanFinished();
+        if (!scanning)
+        {
+            _panel.ScanFinished();
+            if (_engine != null) _sweeper?.Check(_engine.Devices);
+        }
         ShowNetworkState();
     }
 
@@ -1413,17 +1504,21 @@ internal sealed class MainForm : Form, IShell
             await Task.Delay(700);
             Snap(this, Path.Combine(folder, $"{theme}-3-results.png"));
 
-            await Task.Delay(15000); // the device panel checks the selected camera on its own: health, live bandwidth, video
-            Snap(this, Path.Combine(folder, $"{theme}-3b-device-panel.png"));
+            await Task.Delay(15000); // the device is checked on its own: health, live bandwidth, video; the list's Status column fills in
+            Snap(this, Path.Combine(folder, $"{theme}-3a-status-column.png"));
+            if (Selected() is { } shown) ShowDeviceView(shown);
+            await Task.Delay(700);
+            Snap(this, Path.Combine(folder, $"{theme}-3b-device-view.png"));
 
-            // The device panel's tabs.
-            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Details", "3d-details"), ("Overview", "3f-overview") })
+            // The device view's tabs.
+            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Configure", "3e-configure"), ("Details", "3d-details"), ("Overview", "3f-overview") })
             {
                 _panel.ShowTab(tab);
                 await Task.Delay(tab == "Live view" ? 4000 : 600);
                 Snap(this, Path.Combine(folder, $"{theme}-{file}.png"));
             }
 
+            ShowList();
             await PingSelectedAsync();
             await Task.Delay(5000);
             if (OwnedForms.LastOrDefault() is { } ping) { Snap(ping, Path.Combine(folder, $"{theme}-4-ping.png")); ping.Close(); }

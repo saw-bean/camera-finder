@@ -6,7 +6,9 @@ namespace CameraFinder.Core.Health;
 public enum StatusLevel { Checking, Good, Info, Attention, Problem }
 
 /// <summary>Where the video stream is: drives the "Video" line of the plain-language status.</summary>
-public enum VideoPhase { NotStarted, NotCamera, Searching, Connecting, Playing, NeedsLogin, LoginRefused, NotFound, NoRtsp, Failed }
+public enum VideoPhase { NotStarted, NotCamera, Searching, Connecting, Playing, NeedsLogin, LoginRefused, NotFound, NoRtsp, Failed,
+    /// <summary>Video is not part of this check (the background check behind the device list's Status column).</summary>
+    Skipped }
 
 /// <summary>What the device panel knows about the video right now (updated every second while it plays).</summary>
 public sealed class VideoState
@@ -112,7 +114,7 @@ public static class PlainStatus
                 items.Add(new("Login", StatusLevel.Checking, "Checking the login…"));
 
             // Video
-            items.Add(VideoItem(i.Video));
+            if (i.Video.Phase != VideoPhase.Skipped) items.Add(VideoItem(i.Video));
 
             // Picture and network use, once it plays
             if (i.Video.Phase == VideoPhase.Playing)
@@ -190,6 +192,19 @@ public static class PlainStatus
             return new(StatusLevel.Good, "Everything looks good. The camera is online and its video is coming through.", null, items);
         return new(StatusLevel.Good, $"The {thing} is online and answering. No problems found.", null, items);
     }
+
+    /// <summary>
+    /// The device list's Status column: a mark and a few words ("✓ Online, no problems", "✕ The camera's clock is 3 hours
+    /// behind"). The full sentence and what to do go in the row's tooltip.
+    /// </summary>
+    public static string Short(StatusSummary s) => s.Level switch
+    {
+        StatusLevel.Good => "✓ Online, no problems found",
+        StatusLevel.Problem => "✕ " + s.Headline.TrimEnd('.'),
+        StatusLevel.Attention => "! " + s.Headline.TrimEnd('.'),
+        StatusLevel.Checking => "… " + s.Headline.TrimEnd('.', '…'),
+        _ => s.Headline.TrimEnd('.'),
+    };
 
     /// <summary>"A camera (Dahua IPC-HFW2431S). It answers ONVIF as a video device." or "Finding out what this device is…".</summary>
     private static StatusItem WhatItIs(PlainStatusInput i, HealthSnapshot? snap)
