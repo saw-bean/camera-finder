@@ -27,6 +27,9 @@ internal sealed class SettingsPage : Page
     private readonly Label _service = Ui.Text("", secondary: true, maxWidth: 900);
 
     public override string Title => "Settings";
+    public override string Subtitle => "How Camera Finder scans, logs in and looks, and the logins it keeps.";
+    private readonly FluentListView _logins = Ui.Table(("Saved for", 45), ("User", 20), ("Kind", 35));
+    private readonly TextBox _technician = new() { Width = 260, PlaceholderText = "Your name, for service reports" };
     public override string Glyph => ""; // settings
 
     public SettingsPage(IShell shell)
@@ -64,6 +67,7 @@ internal sealed class SettingsPage : Page
         Row("SNMP", _snmp, new Label { Text = "Community", AutoSize = true }, _community);
         Row("Logins", _reuse, Ui.Text("Off: a camera is only ever tried with the login saved for it. Logins are encrypted for your Windows user (DPAPI).", secondary: true, maxWidth: 420));
         Row("Browser", _browser);
+        Row("Technician", _technician);
         Row("Isolated mode", _consent);
 
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
@@ -72,6 +76,30 @@ internal sealed class SettingsPage : Page
             Ui.Row(removeCert, clearHistory), _certs));
         _certs.Height = 160;
         _certs.Dock = DockStyle.Top;
+        var forget = Ui.Btn("Forget");
+        forget.Click += (_, _) =>
+        {
+            var keys = _logins.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as string).OfType<string>().ToList();
+            if (keys.Count == 0) return;
+            foreach (var k in keys) _shell.Services.Logins.Forget(k);
+            _shell.Log($"Forgot {keys.Count} saved login(s).");
+            LoadLogins();
+        };
+        var forgetAll = Ui.Btn("Forget all");
+        forgetAll.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, "Forget every saved login and SNMP community?\n\nCameras will ask for their login again (Log in on the device's page).",
+                    "Saved logins", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            _shell.Services.Logins.ForgetAll();
+            _shell.Log("Forgot every saved login.");
+            LoadLogins();
+        };
+        _logins.Height = 200;
+        _logins.Dock = DockStyle.Top;
+        _logins.EmptyText = "No saved logins. A login is saved when a device accepts it (Log in on the device's page), or for a site (Sites → Edit).";
+        scroll.Controls.Add(Ui.Card("Saved logins", false,
+            Ui.Text("Logins Camera Finder keeps, encrypted for your Windows user only (DPAPI). Passwords are never shown. Forget the ones you no longer need.", secondary: true, maxWidth: 900),
+            Ui.Row(forget, forgetAll), _logins));
         var help = Ui.Btn("Tips for the site (F1)");
         help.Click += (_, _) => { if (FindForm() is { } f) TipsWindow.ShowFor(f); };
         scroll.Controls.Add(Ui.Card("Help, service and logs", false, _service, Ui.Row(help, logs)));
@@ -94,6 +122,8 @@ internal sealed class SettingsPage : Page
         _ports.Text = string.Join(" ", s.ExtraPorts);
         _snmp.Checked = s.SnmpEnabled;
         _community.Text = _shell.Services.Logins.Get("snmp:community")?.Password ?? "";
+        _technician.Text = s.Technician ?? "";
+        LoadLogins();
         _reuse.Checked = s.ReuseSiteLogin;
         _browser.Checked = s.UseIntegratedBrowser;
         _consent.Checked = s.IsolationConsent;
@@ -101,6 +131,43 @@ internal sealed class SettingsPage : Page
         _service.Text = $"Network: {svc.Mode switch { NetworkMode.Service => "Camera Finder network service connected", NetworkMode.InProcess => "running as administrator (service not installed)", _ => "not available" }}. " +
                         $"Service log: {ServiceHost.LogDir}. App log: {AppServices.LogDir}. Saved devices: {DeviceStore.DefaultPath}.";
         LoadCerts();
+    }
+
+    /// <summary>The saved logins: what each is for (device by name, site, SNMP) and its user name. Never the password.</summary>
+    private void LoadLogins()
+    {
+        var logins = _shell.Services.Logins;
+        Dictionary<string, string> devices = new(), sites = new();
+        try
+        {
+            foreach (var p in _shell.Services.Store.Devices(savedOnly: false))
+                devices[CredentialStore.KeyFor(p.Mac, p.Ip)] = p.FriendlyName is { Length: > 0 } n ? $"{n} ({p.Ip})" : $"{p.DisplayName} ({p.Ip})";
+            foreach (var site in _shell.Services.Store.Sites()) { sites[CredentialStore.SiteLoginKey(site.Id)] = site.Name; sites[CredentialStore.SiteSnmpKey(site.Id)] = site.Name; }
+        }
+        catch (Exception) { }
+        _logins.BeginUpdate();
+        _logins.Items.Clear();
+        foreach (var key in logins.Keys())
+        {
+            var c = logins.Get(key);
+            string device = key.Split('#')[0];
+            string service = key.Contains('#') ? key[(key.IndexOf('#') + 1)..] : "";
+            string what, kind;
+            if (key == "snmp:community") { what = "Every site"; kind = "SNMP read community"; }
+            else if (key.StartsWith("site:", StringComparison.Ordinal))
+            {
+                what = sites.GetValueOrDefault(key, "A deleted site");
+                kind = key.EndsWith(":snmp", StringComparison.Ordinal) ? "Site's SNMP community" : "Site login";
+            }
+            else
+            {
+                what = devices.GetValueOrDefault(device, device.StartsWith("mac:", StringComparison.Ordinal) ? "MAC " + device[4..] : device[3..]);
+                kind = service.Length > 0 ? $"Device login ({service})" : "Device login";
+            }
+            bool snmp = key.EndsWith(":snmp", StringComparison.Ordinal) || key == "snmp:community";
+            _logins.Items.Add(Ui.Item(key, what, snmp ? "" : c?.User ?? "(unreadable)", kind));
+        }
+        _logins.EndUpdate();
     }
 
     private void LoadCerts()
@@ -121,6 +188,7 @@ internal sealed class SettingsPage : Page
         var s = _shell.Services.Settings with
         {
             Theme = (string?)_theme.SelectedItem ?? "system",
+            Technician = string.IsNullOrWhiteSpace(_technician.Text) ? null : _technician.Text.Trim(),
             ListenSeconds = (int)_listen.Value,
             SafeModeByDefault = _safe.Checked,
             CandidateRanges = _ranges.Text.Split(new[] { '\r', '\n', ' ', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Distinct().ToList(),

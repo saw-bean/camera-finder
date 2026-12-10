@@ -19,7 +19,7 @@ internal sealed record CameraTarget(Device Device, Credentials? Login, IPAddress
 /// <summary>Small dialogs for changing cameras over ONVIF: one camera's address, one camera's clock, or several at once.</summary>
 internal static class CameraTools
 {
-    private static Form Dialog(Form? owner, string title, int width, int height)
+    internal static Form Dialog(Form? owner, string title, int width, int height)
     {
         var f = new Form
         {

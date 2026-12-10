@@ -24,6 +24,7 @@ internal sealed class NetworkDiagnosisView : Panel
         _shell = shell;
         Dock = DockStyle.Fill;
         _port.Text = "80";
+        _findings.EmptyText = "Press Diagnose the network: the cable, addresses, DHCP, conflicts and gateways, each with what to do.";
         FluentButton Btn(string text, Action run, bool primary = false)
         {
             var b = Ui.Btn(text, primary, 100);

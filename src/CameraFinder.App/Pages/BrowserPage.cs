@@ -42,6 +42,7 @@ internal sealed class BrowserPage : Page
     private static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CameraFinder", "browser");
 
     public override string Title => "Web pages";
+    public override string Subtitle => "Devices' own web pages, each in its own session.";
     public override string Glyph => ""; // globe
 
     /// <summary>Is the WebView2 runtime installed? (Windows 11 and up-to-date Windows 10 have it.)</summary>

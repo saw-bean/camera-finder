@@ -33,6 +33,10 @@ internal sealed class DeviceTools
     public Action<string>? SaveCommunity { get; init; }
     /// <summary>Settings: also try the last login that worked on another camera of this site.</summary>
     public Func<bool> ReuseSiteLogin { get; init; } = () => false;
+    /// <summary>The login saved for the current customer site (Sites), tried after the device's own.</summary>
+    public Func<Credentials?> SiteLogin { get; init; } = () => null;
+    /// <summary>A login worked on a device of the current site: the site keeps it when it has none yet.</summary>
+    public Action<Credentials>? SiteLoginWorked { get; init; }
     /// <summary>Saved name and notes of a device, for the Details tab.</summary>
     public Func<Device, CameraFinder.Core.Data.DeviceProfile?>? Profile { get; init; }
     /// <summary>Saves a device's name and notes (Configure → Name &amp; notes) in the inventory.</summary>
@@ -119,6 +123,8 @@ internal sealed class DevicePanel : Panel
     private readonly PictureBox _liveBox = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Height = 250, Margin = new Padding(0, 8, 0, 6) };
     private readonly Label _liveNote = new() { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _livePlay = new() { Text = "Play", Primary = true, MinimumSize = new Size(80, 32) };
+    private readonly FluentButton _liveSnap = new() { Text = "Snapshot", MinimumSize = new Size(96, 32), Enabled = false };
+    private byte[]? _lastJpeg; // the newest live picture, for Snapshot
     private readonly ComboBox _liveStream = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Margin = new Padding(6, 4, 3, 3) };
     private readonly FfmpegLivePreview? _preview = FfmpegLivePreview.Find();
     private CancellationTokenSource? _previewCts;
@@ -251,12 +257,19 @@ internal sealed class DevicePanel : Panel
         _aboutTitle = aboutTitle;
         _details.Dock = DockStyle.None;
         Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList, toHealth, aboutTitle, _copyDetails, _details));
-        Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveStream), _liveNote));
+        Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveStream), _liveNote));
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
         _settings = new ConfigureView(Target, () => _tools, (d, ip) => AddressChanged?.Invoke(d, ip),
             d => OpenWebPage?.Invoke(d), d => CompatibilityRequested?.Invoke(d));
         _settings.Dock = DockStyle.Fill;
+        _settings.PasswordChanged += (d, login) =>
+        {
+            if (_tools is { } t) SaveChangedLogin(d, t, login);
+            if (!ReferenceEquals(d, _device)) return;
+            if (_login?.User == login.User) _login = login;
+            if (_videoLogin?.User == login.User) _videoLogin = login;
+        };
         _pages[TabSettings] = _settings;
         _settings.Visible = false;
         _tabStrip.Add(TabSettings);
@@ -282,6 +295,7 @@ internal sealed class DevicePanel : Panel
             Quick("Ping", () => PingRequested?.Invoke(_device!, null)),
             Quick("Trace the path", () => TraceRequested?.Invoke(_device!, null)),
             Quick("Open ports", ShowPorts),
+            Quick("Security", ShowSecurity),
             Quick("Check port", () => _ = CheckPortAsync()), _checkPort,
             Quick("Compatibility mode", () => CompatibilityRequested?.Invoke(_device!)));
         var healthTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12, 10, 12, 0) };
@@ -322,6 +336,7 @@ internal sealed class DevicePanel : Panel
         _tabStrip.Select(TabOverview);
         _liveBox.SizeChanged += (_, _) => { int h = Math.Clamp(_liveBox.Width * 9 / 16, 160, 640); if (_liveBox.Height != h) _liveBox.Height = h; };
         _livePlay.Click += (_, _) => { if (_previewCts != null) StopPreview(userStopped: true); else StartPreview(); };
+        _liveSnap.Click += (_, _) => SaveSnapshot();
         _liveStream.SelectedIndexChanged += (_, _) => { if (_previewCts != null) StartPreview(); };
 
         var tips = new ToolTip { AutoPopDelay = 15000 };
@@ -598,6 +613,8 @@ internal sealed class DevicePanel : Panel
         StopPreview();
         _liveBox.Image?.Dispose();
         _liveBox.Image = null;
+        _lastJpeg = null;
+        _liveSnap.Enabled = false;
         _liveNote.Text = "";
         _vstate.Phase = VideoPhase.NotStarted;
         _vstate.Detail = null;
@@ -1102,6 +1119,7 @@ internal sealed class DevicePanel : Panel
             string? why = await _preview.RunAsync(url, login, source, jpeg =>
             {
                 // Show the newest picture; drop pictures while the screen is still busy with the last one.
+                _lastJpeg = jpeg;
                 if (Interlocked.Exchange(ref _framePending, 1) == 1) return;
                 Bitmap? bmp = null;
                 try { using var ms = new MemoryStream(jpeg); bmp = new Bitmap(ms); }
@@ -1116,6 +1134,7 @@ internal sealed class DevicePanel : Panel
                     if (first)
                     {
                         first = false;
+                        _liveSnap.Enabled = true;
                         _liveNote.Text = "Live from the camera. Plays here without the plugin its web page may ask for.";
                     }
                 });
@@ -1128,6 +1147,29 @@ internal sealed class DevicePanel : Panel
                 if (why != null) _liveNote.Text = "The live view stopped: " + why + " Press Play to try again.";
             });
         });
+    }
+
+    /// <summary>Saves the picture on screen as a JPEG (Pictures\Camera Finder by default), named after the device and the time.</summary>
+    private void SaveSnapshot()
+    {
+        if (_lastJpeg is not { } jpeg || _device is not { } d) return;
+        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Camera Finder");
+        try { Directory.CreateDirectory(folder); } catch { folder = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures); }
+        string name = (_tools?.Profile?.Invoke(d)?.FriendlyName is { Length: > 0 } fn ? fn : d.Ip.ToString());
+        name = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        using var dlg = new SaveFileDialog
+        {
+            Filter = "JPEG picture (*.jpg)|*.jpg", InitialDirectory = folder, FileName = $"{name} {DateTime.Now:yyyy-MM-dd HHmmss}.jpg",
+            Title = "Save the live picture",
+        };
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllBytes(dlg.FileName, jpeg);
+            _liveNote.Text = $"Snapshot saved: {dlg.FileName}";
+            _tools?.Log($"{d.Ip}: snapshot saved to {dlg.FileName}.");
+        }
+        catch (Exception ex) { _liveNote.Text = "The snapshot was not saved: " + ex.Message; }
     }
 
     private void StopPreview(bool userStopped = false)
@@ -1297,6 +1339,16 @@ internal sealed class DevicePanel : Panel
             : $"Open ports on {d.Ip}: " + string.Join(" · ", ports.Select(p => PortName(p) is { Length: > 0 } n ? $"{p} {n}" : p.ToString())));
     }
 
+    private void ShowSecurity()
+    {
+        if (_device is not { } d) return;
+        if (_snapshot is not { } snap) { SayHealth("Wait for the check to finish (or press Check again)."); return; }
+        var found = SecurityCheck.Run(snap.OpenPorts, Sources(d), snap.Onvif);
+        SayHealth(found.Count == 0
+            ? "No open doors seen: no Telnet or FTP, the web page has HTTPS (or none), ONVIF needs a login, no UPnP. Nothing was tried or guessed."
+            : string.Join("\n", found.Select(f => $"{(f.Level == StatusLevel.Attention ? "!" : "·")} {f.Text} → {f.Advice}")));
+    }
+
     private async Task CheckPortAsync()
     {
         if (_device is not { } d) return;
@@ -1369,6 +1421,7 @@ internal sealed class DevicePanel : Panel
         return Logins.Pick(DeviceId(d), service, new[]
         {
             store?.Get(ServiceKey(d, service)), store?.Get(CredentialStore.KeyFor(d.Mac, d.Ip.ToString())),
+            tools.SiteLogin(),
             tools.ReuseSiteLogin() ? store?.Get(CredentialStore.LastUsedKey) : null,
         });
     }
@@ -1379,6 +1432,18 @@ internal sealed class DevicePanel : Panel
         if (tools.DemoLogin != null || tools.Store is not { } store) return;
         store.Save(ServiceKey(d, service), login);
         store.Save(CredentialStore.KeyFor(d.Mac, d.Ip.ToString()), login); // also becomes the last used
+        tools.SiteLoginWorked?.Invoke(login);
+    }
+
+    /// <summary>
+    /// The camera's password was changed (Configure → Users &amp; passwords, or several cameras at once): save the new
+    /// login for every service, so the old password is never tried again.
+    /// </summary>
+    internal static void SaveChangedLogin(Device d, DeviceTools tools, Credentials login)
+    {
+        if (tools.DemoLogin != null || tools.Store is not { } store) return;
+        foreach (var service in Enum.GetValues<LoginService>()) store.Save(ServiceKey(d, service), login);
+        store.Save(CredentialStore.KeyFor(d.Mac, d.Ip.ToString()), login);
     }
 
     private void UpdateLogin(Device d, DeviceTools tools, OnvifReport? onvif)
@@ -1496,6 +1561,8 @@ internal sealed class DevicePanel : Panel
 
     private static string[] Evidence(Device d) { lock (d) return d.Evidence.ToArray(); }
 
+    private static DiscoverySource Sources(Device d) { lock (d) return d.Sources; }
+
     /// <summary>Plain-language status: the coloured sentence on top and the line per area, from everything known so far.</summary>
     private void RefreshStatus()
     {
@@ -1527,6 +1594,7 @@ internal sealed class DevicePanel : Panel
             Scanning = _waitingForScan,
             Recorder = _recorder,
             RecorderChecking = _recorderChecking,
+            Sources = Sources(d),
         });
         _banner.Show(s.Level, s.Headline, s.Advice);
         _statusList.Items = s.Items;

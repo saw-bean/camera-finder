@@ -388,6 +388,9 @@ internal sealed class FlatStripRenderer : ToolStripProfessionalRenderer
 /// </summary>
 internal sealed class FluentListView : ListView
 {
+    /// <summary>Shown in the list when it has no rows ("No sites yet. Press New site…").</summary>
+    public string? EmptyText { get; set; }
+
     private const int WM_PAINT = 0x000F;
     private const int LVM_GETHEADER = 0x101F;
 
@@ -417,6 +420,13 @@ internal sealed class FluentListView : ListView
         using var g = CreateGraphics();
         using var bg = new SolidBrush(Theme.Card);
         g.FillRectangle(bg, 0, Math.Max(top, HeaderHeight()), ClientSize.Width, ClientSize.Height - top);
+        if (Items.Count == 0 && EmptyText is { Length: > 0 } empty)
+        {
+            // An empty list says why, and what to do.
+            var box = new Rectangle(16, Math.Max(top, HeaderHeight()) + 18, ClientSize.Width - 32, Math.Max(60, ClientSize.Height - top - 36));
+            TextRenderer.DrawText(g, empty, Theme.Body, box, Theme.TextSecondary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
     }
 
     private int HeaderHeight() => Items.Count > 0 ? Items[TopItem?.Index ?? 0].Bounds.Top : (int)(Font.Height * 2);

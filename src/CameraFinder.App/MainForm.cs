@@ -36,6 +36,17 @@ internal interface IShell
     Task RunDeviceToolAsync(Device device, DeviceTool tool);
     /// <summary>Opens a device page in compatibility mode (Internet Explorer engine, for old camera plugins).</summary>
     void OpenCompatibility(string url);
+
+    // Customer sites
+    CameraFinder.Core.Data.Site? CurrentSite { get; }
+    void OpenSite(CameraFinder.Core.Data.Site site);
+    /// <summary>New site (null) or edit one.</summary>
+    void EditSite(CameraFinder.Core.Data.Site? site);
+    void DeleteSite(CameraFinder.Core.Data.Site site);
+    /// <summary>The service report for a site (null: the current one, or this network).</summary>
+    void ShowReport(CameraFinder.Core.Data.Site? site);
+    void ExportSite(CameraFinder.Core.Data.Site site);
+    void ImportSite();
 }
 
 /// <summary>What the browser (and other pages) can do to a device.</summary>
@@ -50,7 +61,7 @@ internal enum DeviceTool
 /// Manager is the scan screen: pick the adapter, Scan, filter and search the device list, work on several devices at
 /// once; clicking a device opens its page (Overview, Live view, Configure, Health, Logs) in place of the list.
 /// </summary>
-internal sealed class MainForm : Form, IShell
+internal sealed partial class MainForm : Form, IShell
 {
     // Buttons size themselves to their text (AutoSize) so nothing is cut off at 125% / 150% Windows scaling.
     private readonly ComboBox _adapters = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 3) };
@@ -237,6 +248,7 @@ internal sealed class MainForm : Form, IShell
     private void OnPageSelected(Page page)
     {
         foreach (Control c in _host.Controls) c.Visible = c == page;
+        UpdateHeader();
         page.Activated();
     }
 
@@ -261,7 +273,6 @@ internal sealed class MainForm : Form, IShell
     private void BuildLayout()
     {
         // Page title, then the scan card. Row 1: adapter (stretches), refresh, Add by IP, Scan, Stop.
-        var title = new Label { Text = "Device Manager", AutoSize = true, Dock = DockStyle.Top, Font = new Font(Theme.Subtitle.FontFamily, 16F, FontStyle.Bold), Padding = new Padding(0, 0, 0, 8) };
         var row1 = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty };
         row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -318,7 +329,9 @@ internal sealed class MainForm : Form, IShell
             _selCount,
             SelBtn("Change IP…", () => BatchCamerasAsync(clocks: false, SelectedDevices())),
             SelBtn("Sync time", () => BatchCamerasAsync(clocks: true, SelectedDevices())),
+            SelBtn("Change password…", () => ChangePasswordSeveralAsync(SelectedDevices())),
             SelBtn("Restart…", () => RestartSeveralAsync(SelectedDevices())),
+            SelBtn("New install…", () => { NewInstall(SelectedDevices()); return Task.CompletedTask; }),
             SelBtn("Export…", () => { Export(SelectedDevices()); return Task.CompletedTask; }),
             SelBtn("Clear selection", () => { _list.SelectedItems.Clear(); return Task.CompletedTask; }),
         });
@@ -370,7 +383,6 @@ internal sealed class MainForm : Form, IShell
         _listView.Controls.Add(filterRow);
         _listView.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         _listView.Controls.Add(header);
-        _listView.Controls.Add(title);
         _listView.Controls.Add(bottom);
 
         _discovery.Controls.Add(_listView);
@@ -396,7 +408,14 @@ internal sealed class MainForm : Form, IShell
         }
         _nav.Selected += OnPageSelected;
 
-        Controls.Add(_host);
+        // The same header over every page: its title and one line on what it is for.
+        _pageTitle.Font = new Font(Theme.Subtitle.FontFamily, 16F, FontStyle.Bold);
+        var pageHeader = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 0) };
+        pageHeader.Controls.AddRange(new Control[] { _pageTitle, _pageSub });
+        var content = new Panel { Dock = DockStyle.Fill };
+        content.Controls.Add(_host);
+        content.Controls.Add(pageHeader);
+        Controls.Add(content);
         Controls.Add(_nav);
         Controls.Add(statusStrip);
 
@@ -411,6 +430,8 @@ internal sealed class MainForm : Form, IShell
         {
             _nav.Compact = ClientSize.Width < 1280;
             _nav.Select(_discovery);
+            UpdateFooter();
+            _sites.Reload();
             FitColumns();
             UpdateFilterCounts();
         };
@@ -428,7 +449,10 @@ internal sealed class MainForm : Form, IShell
         // Right-click with several devices selected.
         _multiMenu.Items.Add("Change IP addresses…", null, async (_, _) => await BatchCamerasAsync(clocks: false, SelectedDevices()));
         _multiMenu.Items.Add("Sync time", null, async (_, _) => await BatchCamerasAsync(clocks: true, SelectedDevices()));
+        _multiMenu.Items.Add("Change password…", null, async (_, _) => await ChangePasswordSeveralAsync(SelectedDevices()));
         _multiMenu.Items.Add("Restart…", null, async (_, _) => await RestartSeveralAsync(SelectedDevices()));
+        _multiMenu.Items.Add("New install helper…", null, (_, _) => NewInstall(SelectedDevices()));
+        _multiMenu.Items.Add("Save to the site", null, (_, _) => FileUnderSite(SelectedDevices()));
         _multiMenu.Items.Add(new ToolStripSeparator());
         _multiMenu.Items.Add("Export…", null, (_, _) => Export(SelectedDevices()));
         _multiMenu.Items.Add("Copy IP addresses", null, (_, _) => Ui.Copy(string.Join(Environment.NewLine, SelectedDevices().Select(d => d.Ip))));
@@ -451,6 +475,7 @@ internal sealed class MainForm : Form, IShell
             new ToolStripMenuItem("Change IP address…", null, (_, _) => _panel.ChangeAddress()),
             new ToolStripMenuItem("Set the clock…", null, (_, _) => _panel.SetClock()),
             new ToolStripMenuItem("Restart…", null, (_, _) => _panel.Restart()),
+            new ToolStripMenuItem("Change password…", null, async (_, _) => { if (Selected() is { } d) await ChangePasswordSeveralAsync(new[] { d }); }),
         });
         var copy = new ToolStripMenuItem("Copy");
         copy.DropDownItems.AddRange(new ToolStripItem[]
@@ -658,7 +683,8 @@ internal sealed class MainForm : Form, IShell
         _isolation.Text = st.Active ? $"Isolated mode on {st.AdapterName}" : "";
         _isolation.ForeColor = Theme.Accent;
         _removeIps.Enabled = !_stop.Enabled && (st.Active || st.HasChanges);
-        _nav.Footer = st.Active ? $"● Isolated: {st.AdapterName}" : "";
+        _isoFooter = st.Active ? $"● Isolated: {st.AdapterName}" : "";
+        UpdateFooter();
         _nav.Invalidate();
     }
 
@@ -794,7 +820,9 @@ internal sealed class MainForm : Form, IShell
     {
         var s = _svc.Settings;
         string? community = null;
-        if (s.SnmpEnabled) community = _svc.Logins.Get("snmp:community")?.Password is { Length: > 0 } c ? c : "public";
+        if (s.SnmpEnabled)
+            community = (_site != null ? _svc.Logins.Get(CredentialStore.SiteSnmpKey(_site.Id))?.Password : null) is { Length: > 0 } sc ? sc
+                : _svc.Logins.Get("snmp:community")?.Password is { Length: > 0 } c ? c : "public";
         return new ScanOptions
         {
             SafeMode = safe,
@@ -945,6 +973,7 @@ internal sealed class MainForm : Form, IShell
         {
             SetScanning(false);
             LastScan = DateTime.Now;
+            RecognizeSite();
             if (!demo) RecordScan(started, adapter, options);
             if (!demo && _svc.NetworkStatus.Active)
                 AppendLog($"Isolated mode stays on so you can open devices. Press Restore network (or close Camera Finder) to put {adapter.Name} back as it was.");
@@ -960,7 +989,7 @@ internal sealed class MainForm : Form, IShell
             var st = _svc.NetworkStatus;
             var ranges = adapter.Subnets.Concat(st.Addresses.Where(a => a.Mask != "255.255.255.255")
                 .Select(a => Subnet.Of(IPAddress.Parse(a.Ip), Ipv4.PrefixFromMask(IPAddress.Parse(a.Mask))))).Distinct();
-            _svc.Store.RecordScan(started, adapter.Name, ranges, options.SafeMode, _engine.Devices);
+            _svc.Store.RecordScan(started, adapter.Name, ranges, options.SafeMode, _engine.Devices, _site?.Id);
             _profiles = LoadProfiles();
             foreach (var d in _engine.Devices) UpsertRow(d);
         }
@@ -1166,8 +1195,16 @@ internal sealed class MainForm : Form, IShell
         const string CommunityKey = "snmp:community";
         IReadOnlyList<string> Communities()
         {
-            var saved = _demoSite == null ? _svc.Logins.Get(CommunityKey)?.Password : null;
-            return saved is { Length: > 0 } ? new[] { saved } : new[] { "public" };
+            var list = new List<string>();
+            if (_demoSite == null && _site != null && _svc.Logins.Get(CredentialStore.SiteSnmpKey(_site.Id))?.Password is { Length: > 0 } siteCommunity) list.Add(siteCommunity);
+            if (_demoSite == null && _svc.Logins.Get(CommunityKey)?.Password is { Length: > 0 } saved) list.Add(saved);
+            if (list.Count == 0) list.Add("public");
+            return list.Distinct().ToList();
+        }
+        Credentials? SiteLogin() => _site != null ? _svc.Logins.Get(CredentialStore.SiteLoginKey(_site.Id)) : null;
+        void SiteLoginWorked(Credentials c)
+        {
+            if (_site is { } s && SiteLogin() == null) { _svc.Logins.Save(CredentialStore.SiteLoginKey(s.Id), c); AppendLog($"The login \"{c.User}\" is now the site login of {s.Name}."); }
         }
         IEnumerable<IPAddress> Candidates() => _engine?.Devices.Select(x => x.Ip).ToList() ?? new List<IPAddress>();
         Func<Adapter?> adapterNow = _demoSite is { } ds ? () => ds.Laptop : () => _adapterNow?.Invoke();
@@ -1206,6 +1243,8 @@ internal sealed class MainForm : Form, IShell
             Communities = Communities,
             SaveCommunity = c => _svc.Logins.Save(CommunityKey, new Credentials("snmp", c)),
             ReuseSiteLogin = () => _svc.Settings.ReuseSiteLogin,
+            SiteLogin = SiteLogin,
+            SiteLoginWorked = SiteLoginWorked,
             SnmpEnabled = () => _svc.Settings.SnmpEnabled,
             Profile = d => _profiles.GetValueOrDefault(ProfileKey(d)),
             SaveProfile = SaveProfile,
@@ -1832,6 +1871,25 @@ internal sealed class MainForm : Form, IShell
                 details.Close();
             }
 
+            // A customer site for the demo network, and the new-install helper for its cameras.
+            try
+            {
+                if (CurrentNetwork() is { } net)
+                {
+                    var demoSite = _svc.Store.SaveSite(SiteMatcher.Learn(new Site { Name = "Demo site", Address = "Training network", Contact = "Front desk" }, net) with { LastVisit = DateTime.Now });
+                    _svc.Store.SaveSite(new Site { Name = "Riverside Clinic, Wing C", Address = "200 River Rd", Ranges = new() { "10.20.0.0/24" }, LastVisit = DateTime.Now.AddDays(-12) });
+                    SetSite(demoSite);
+                }
+            }
+            catch (Exception ex) { AppendLog("Demo site: " + ex.Message); }
+            var newCams = _engine?.Devices.Where(d => d.Kind == DeviceKind.Camera).Take(4).ToList() ?? new List<Device>();
+            if (newCams.Count > 0)
+            {
+                NewInstall(newCams);
+                await Task.Delay(800);
+                if (OwnedForms.OfType<NewInstallWindow>().LastOrDefault() is { } install) { Snap(install, Path.Combine(folder, $"{theme}-8-new-install.png")); install.Close(); }
+            }
+
             // Every page of the sidebar.
             int n = 10;
             foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings })
@@ -1886,5 +1944,6 @@ internal sealed class MainForm : Form, IShell
 internal sealed class DiscoveryHostPage : Page
 {
     public override string Title => "Device Manager";
+    public override string Subtitle => "Scan (F5), find and work on the devices of this network. Ctrl-click to pick several.";
     public override string Glyph => ""; // search
 }

@@ -37,6 +37,7 @@ internal sealed class InventoryPage : Page
     public InventoryPage(IShell shell)
     {
         _shell = shell;
+        _list.EmptyText = "No saved devices yet. Give a device a name or notes (its Configure tab → Name & notes), or save new cameras to a site.";
         var edit = Ui.Btn("Edit…", primary: true);
         var open = Ui.Btn("Open web interface");
         var forget = Ui.Btn("Forget");
