@@ -17,12 +17,49 @@ port back exactly as it was.
 
 | Area | What it is for |
 |---|---|
-| **Sites** | The site you are plugged into: the Ethernet link and its addresses, what the last scan found, the latest devices. (Customer sites with their own devices, logins and notes come in the next version.) |
+| **Sites** | One per customer: its devices, login, SNMP community, notes and service reports. Picked by itself when you scan its network. Also the Ethernet link and what the last scan found. |
 | **Device Manager** | The scan and the device list: filters (All, Cameras, Recorders, Network gear, Problems), search, Add by IP, several devices at once. Click a device to open its page (Overview, Live view, Configure, Health, Logs). |
 | **Network** | **Connection**: every adapter's full configuration, isolated mode (start, restore, the saved original settings and every change), add an address by hand. **Diagnosis**: the network diagnosis, ARP, routes, adapters, and ping / trace / port check to any address. |
 | **Web pages** | Device web interfaces in tabs: back/forward/refresh/home, zoom, full screen, downloads, history. Each device gets its own browser session. |
-| **Activity** | **This session**: everything Camera Finder did and found. **Past scans**: every scan and what it found, with what is new and what is gone since the scan before. |
+| **Activity** | **This session**: everything Camera Finder did and found. **Past scans**: every scan and what it found, with what is new and what is gone since the scan before. **Service report…** for this visit. |
 | **Settings** (bottom of the sidebar) | Candidate ranges, timeouts and concurrency, extra ports, SNMP, login reuse, browser, theme, trusted certificates, logs, and the tips (F1). |
+
+## Sites (customers)
+
+A site is one customer's network: its devices, names and notes, the **site login** and **SNMP community**, and its
+service reports. After a scan Camera Finder recognizes the site by itself:
+
+- by the **router's MAC address** (surest), or
+- by the same **gateway** and address range, or
+- by an address range only that site has.
+
+The site becomes the current one (shown at the bottom of the sidebar and in Device Manager's header), learns what it
+did not know yet, and the scan's devices are filed under it. If two sites look the same, nothing is picked: open the
+right one on **Sites**. A network that is not a site yet gets a banner on **Sites**: **Save as a new site**.
+
+- **+ New site / Edit…**: name, address, contact, notes, how it is recognized (gateway, ranges), its login and SNMP
+  community. The site login is tried on the site's devices after each device's own login. The first login that works
+  on a site device becomes the site login if it has none yet. Logins are encrypted for your Windows user.
+- **Open** (or double-click): work on this site.
+- **Service report…**: see below.
+- **Export… / Import…**: a site file (`.cfsite`) with the site, its devices, names and notes, and (if you tick it) its
+  logins and SNMP community, **encrypted with a password you choose** (at least 8 characters). Without the password the
+  file shows nothing, not even the site's name; a wrong password or an edited file is refused. Give the password
+  separately (by phone, not in the same e-mail).
+- **Delete**: the site goes; its devices stay in Saved devices.
+
+### Service report
+
+**Sites → Service report…** (or Activity, or the new-install helper). Add your name (remembered) and notes, then
+**Save report…**: a web page that opens in your browser, to print or save as PDF (Ctrl+P). It lists:
+
+- how many devices were checked, with a problem, needing attention, and changes made;
+- **Needs attention**: each device with what was found and what to do;
+- **Changes made on this visit**: new addresses, clocks, restarts, settings and passwords changed with Camera Finder,
+  with each device's answer;
+- your notes, and every device with its status.
+
+**Copy as text** puts the same in the clipboard for an e-mail or a ticket. Nothing is sent anywhere.
 
 ## A typical job
 
@@ -35,7 +72,9 @@ port back exactly as it was.
 4. Click a device to open its page: its status, live view, settings, health checks and log. **Open web page** opens
    its web page under **Web pages**. See *The device list and a device's page* below.
 5. Configure the device (**Configure** tab). **Configure → Name & notes** remembers it for next time.
-6. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
+6. **Service report** (Sites or Activity): what is there, what needs attention, what you changed, your notes. Save it
+   and print it or save it as PDF.
+7. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
 ## The device list and a device's page
@@ -122,8 +161,9 @@ device**. **Undo changes** puts back what the device has, and **Read again** rea
 | **Date & time** | cameras (ONVIF) | Time server (NTP) or this laptop's time, and the time zone. |
 | **Video** | cameras (ONVIF) | For each stream: resolution, frame rate, maximum bitrate, key frame interval. |
 | **Picture** | cameras (ONVIF) | Brightness, colour, contrast, sharpness, day/night, wide dynamic range, backlight compensation. |
+| **Users & passwords** | cameras (ONVIF) | The camera's users and their level. Pick one, type a new password twice, **Save to device**. When it is the user Camera Finder logs in as, the new password is saved for that camera. |
 | **System (SNMP)** | switches, routers, printers, UPS… | The name, location and contact the device shares over SNMP. Changing them needs the device's SNMP **write community**. Camera Finder never guesses it. |
-| **Web page** | every device | Opens its web page, or compatibility mode, for everything else (users, firmware, schedules, alarms). |
+| **Web page** | every device | Opens its web page, or compatibility mode, for everything else (firmware, schedules, alarms). |
 
 Cameras need ONVIF turned on, and their login (**Log in**, entered once and remembered); changes usually need an
 administrator login. Anything a camera doesn't share over ONVIF is listed at the top and stays in its web page.
@@ -190,8 +230,50 @@ A device's own checks are on its **Health** tab (right-click → **Health checks
 ## The right-click menu
 
 Open web page (also HTTPS, or in your own browser) · Health checks · Check again · **Camera ▸** (change IP, set the
-clock, restart) · **Copy ▸** (IP, MAC) · Save profile / notes · Forget device. With several devices selected: Change IP
-addresses · Sync time · Restart · Export · Copy IP addresses.
+clock, restart, change password) · **Copy ▸** (IP, MAC) · Save profile / notes · Forget device. With several devices
+selected: Change IP addresses · Sync time · Change password · Restart · New install helper · Save to the site · Export ·
+Copy IP addresses.
+
+## Passwords
+
+- One camera: its page → **Configure → Users & passwords**.
+- Several: select them → **Change password…**. Enter the user (usually `admin`) and the new password twice. Each camera
+  is changed with its own saved login; cameras without one are skipped and listed.
+- A new password needs at least 8 characters with letters and numbers, not the user name and not a common password
+  (cameras may have stricter rules and say so).
+- Recorders and VMS software that log in as that user need the new password too.
+
+## Security line
+
+Every device's Overview (and the Status column) has a **Security** line built from what the scan and the check saw.
+Nothing is tried or guessed.
+
+| Seen | Level | What to do |
+|---|---|---|
+| Telnet open (port 23) | amber | Turn Telnet off in the device's settings. |
+| ONVIF answers without a login | amber | Turn on ONVIF user authentication. |
+| FTP open (port 21) | info | Turn FTP off unless something uses it. |
+| Web page without HTTPS | info | Turn on HTTPS in the device's network settings. |
+| UPnP answers | info | Turn UPnP off unless remote access needs it. |
+
+**Health → Security** lists them with what to do.
+
+## Live view snapshot
+
+On a camera's **Live view**, **Snapshot** saves the picture on screen as a JPEG (in Pictures\Camera Finder by default),
+named after the camera and the time.
+
+## New install
+
+For freshly installed cameras: select them (Ctrl-click, or the Cameras filter and Ctrl+A) → **New install…**. One
+button per step, ticked when done, each asking before it changes anything:
+
+1. **Addresses**: their permanent IPs, in order.
+2. **Clocks**: this laptop's time (then a time server in Configure → Date & time).
+3. **Passwords**: the site's own instead of the factory one.
+4. **Names**: where each one is.
+5. **Save to the site**: kept under the site with their names.
+6. **Service report**.
 
 ## Devices with no IP address (found by MAC only)
 
@@ -260,8 +342,10 @@ default browser.
 ## Logins and SNMP
 
 - Camera logins (for the health check, ONVIF settings and video) are stored encrypted for your Windows user (DPAPI)
-  and are only tried on the device they were saved for. Trying the last working login on other cameras is an option
-  in Settings, off by default.
+  and are tried on the device they were saved for, then the current site's login (if the site has one). Trying the
+  last working login on other cameras is an option in Settings, off by default.
+- **Settings → Saved logins** lists what each saved login is for (device, site, SNMP) and its user name, never the
+  password. **Forget** or **Forget all** removes them.
 - SNMP (used to identify switches and find a device's switch port) is **off** until you turn it on in Settings and
   give the site's read community. Camera Finder never guesses communities.
 
@@ -269,7 +353,8 @@ default browser.
 
 | What | Where |
 |---|---|
-| Inventory, history, settings, trusted certificates | `%LOCALAPPDATA%\CameraFinder\inventory.db` (SQLite) |
+| Sites, saved devices, history, settings, trusted certificates | `%LOCALAPPDATA%\CameraFinder\inventory.db` (SQLite) |
+| Snapshots | `Pictures\Camera Finder` (by default) |
 | Camera logins (encrypted) | `%LOCALAPPDATA%\CameraFinder\logins.dat` |
 | App log | `%LOCALAPPDATA%\CameraFinder\logs\app.log` |
 | Service log and network journal | `%PROGRAMDATA%\CameraFinder\logs\service.log`, `%PROGRAMDATA%\CameraFinder\network\` |
