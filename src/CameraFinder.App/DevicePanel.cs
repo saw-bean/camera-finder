@@ -66,7 +66,7 @@ internal sealed class DevicePanel : Panel
     /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
     /// path, diagnosis text): the Health tab.</summary>
     private Control DeviceMeasurements { get; set; } = null!;
-    /// <summary>The session log's lines about a device (its Logs tab).</summary>
+    /// <summary>The session log's lines about a device (bottom of its Health tab).</summary>
     public Func<Device, string>? LogFor { get; set; }
     /// <summary>The camera took a new address (Change IP address): find it there.</summary>
     public event Action<Device, IPAddress>? AddressChanged;
@@ -1460,7 +1460,7 @@ internal sealed class DevicePanel : Panel
         _ => "",
     };
 
-    // ------------------------------------------------------------------ Logs tab
+    // ------------------------------------------------------------------ the device's log (Health tab)
 
     private void RefreshLogs()
     {

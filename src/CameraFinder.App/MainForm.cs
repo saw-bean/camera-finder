@@ -1972,7 +1972,7 @@ internal sealed partial class MainForm : Form, IShell
             Snap(this, Path.Combine(folder, $"{theme}-3b-device-view.png"));
 
             // The device view's tabs.
-            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Configure", "3e-configure"), ("Health", "3d-health"), ("Logs", "3g-logs"), ("Overview", "3f-overview") })
+            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Configure", "3e-configure"), ("Health", "3d-health"), ("Overview", "3f-overview") })
             {
                 _panel.ShowTab(tab);
                 await Task.Delay(tab == "Live view" ? 4000 : 600);
