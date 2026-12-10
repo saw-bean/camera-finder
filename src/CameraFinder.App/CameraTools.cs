@@ -198,7 +198,7 @@ internal static class CameraTools
     }
 
     /// <summary>A one-line question with a text box.</summary>
-    private static string? Ask(Form owner, string question, string value)
+    internal static string? Ask(Form owner, string question, string value)
     {
         using var d = Dialog(owner, "Camera Finder", 380, 170);
         var box = Box(value, 200);

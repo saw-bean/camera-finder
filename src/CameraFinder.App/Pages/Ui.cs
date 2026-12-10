@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace CameraFinder.App;
 
-/// <summary>One page of the main window (Dashboard, Inventory, ...). Built once; <see cref="Activated"/> runs each time it is shown.</summary>
+/// <summary>One page of the main window (Sites, Device Manager, ...). Built once; <see cref="Activated"/> runs each time it is shown.</summary>
 internal abstract class Page : Panel
 {
     protected Page() { Dock = DockStyle.Fill; Padding = new Padding(0); }
@@ -122,6 +122,7 @@ internal sealed class NavBar : Control
 {
     private readonly List<Page> _pages = new();
     private readonly Dictionary<Page, string> _groups = new();   // group caption shown above the first page of a group
+    private Page? _bottom;                                       // one page kept at the bottom of the bar (Settings)
     private int _hover = -1;
     private const int ItemHeight = 40, Top0 = 64, GroupHeight = 28;
 
@@ -149,9 +150,10 @@ internal sealed class NavBar : Control
     }
 
     /// <param name="group">Starts a group with this caption ("Devices"), shown above this page.</param>
-    public void Add(Page p, string? group = null)
+    public void Add(Page p, string? group = null, bool bottom = false)
     {
         _pages.Add(p);
+        if (bottom) _bottom = p;
         if (group != null) _groups[p] = group;
         Invalidate();
     }
@@ -159,6 +161,7 @@ internal sealed class NavBar : Control
     /// <summary>Where each page's entry is (group captions take room above their first page).</summary>
     private Rectangle Box(int i)
     {
+        if (_pages[i] == _bottom) return new Rectangle(8, Height - ItemHeight - 8, Width - 16, ItemHeight - 4);
         int y = Top0;
         for (int k = 0; k <= i; k++)
         {
@@ -250,7 +253,7 @@ internal sealed class NavBar : Control
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
         if (Footer.Length > 0 && !Compact)
-            TextRenderer.DrawText(g, Footer, Theme.Body, new Rectangle(14, Height - 64, Width - 22, 56), Theme.TextSecondary,
+            TextRenderer.DrawText(g, Footer, Theme.Body, new Rectangle(14, Height - 64 - (_bottom != null ? ItemHeight : 0), Width - 22, 56), Theme.TextSecondary,
                 TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Bottom);
     }
 }

@@ -4,6 +4,7 @@ using System.Text;
 using CameraFinder.Core.Capture;
 using CameraFinder.Core.Dhcp;
 using CameraFinder.Core.Discovery;
+using CameraFinder.Core.Model;
 using CameraFinder.Core.Net;
 
 static partial class Tests
@@ -165,5 +166,18 @@ static partial class Tests
         Assert.True(waiting.Count == 1 && waiting.First().Hostname == "KT-12-34-56", "the Kantech controller is listed by MAC");
         Assert.True(engine.Devices.Any(d => d.Ip.ToString() == "192.168.1.10"), "the renewing device is a normal device");
         Assert.True(log.Any(l => l.Contains("Give it an address")), "the log says how to reach it");
+    }
+
+    public static void TestAddByIpListsTheDevice()
+    {
+        var engine = new ScanEngine(new SimArp(new Dictionary<string, string>()), null, capture: new SimCapture(Array.Empty<Observation>()));
+        var changed = new List<Device>();
+        engine.DeviceChanged += d => changed.Add(d);
+        var d = engine.AddManual(IPAddress.Parse("10.20.30.40"));
+        Assert.True(engine.Devices.Contains(d), "the typed-in device is listed");
+        Assert.True(d.Sources.HasFlag(DiscoverySource.Manual), "it is marked as added by hand");
+        Assert.True(d.FoundBy.Contains("Manual"), "Found by says so");
+        Assert.True(changed.Count == 1, "the list is told about it");
+        Assert.True(ReferenceEquals(engine.AddManual(IPAddress.Parse("10.20.30.40")), d), "adding it again gives the same device");
     }
 }

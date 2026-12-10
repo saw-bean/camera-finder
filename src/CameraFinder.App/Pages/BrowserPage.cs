@@ -41,7 +41,7 @@ internal sealed class BrowserPage : Page
     private CoreWebView2Environment? _env;
     private static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CameraFinder", "browser");
 
-    public override string Title => "Browser";
+    public override string Title => "Web pages";
     public override string Glyph => ""; // globe
 
     /// <summary>Is the WebView2 runtime installed? (Windows 11 and up-to-date Windows 10 have it.)</summary>
@@ -94,7 +94,7 @@ internal sealed class BrowserPage : Page
         _video.Click += (_, _) => _videoMenu.Show(_video, new Point(0, _video.Height));
 
         _empty.Text = Available
-            ? "Open a device from Device Discovery or the Inventory, or type an address above (for example 192.168.1.64)."
+            ? "Open a device from Device Manager, or type an address above (for example 192.168.1.64)."
             : "The Microsoft Edge WebView2 runtime is not installed, so device pages open in your default browser.\n\nInstall it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 to use the built-in browser.";
         var content = new Panel { Dock = DockStyle.Fill };
         content.Controls.Add(_tabs);
@@ -212,7 +212,7 @@ internal sealed class BrowserPage : Page
             }
             else if (e.WebErrorStatus is not (CoreWebView2WebErrorStatus.OperationCanceled or CoreWebView2WebErrorStatus.Unknown)
                      && !IsCertError(e.WebErrorStatus))
-                _shell.Log($"{core.Source}: page did not load ({e.WebErrorStatus}). Check isolated mode and the device in Device & Network Diagnosis.");
+                _shell.Log($"{core.Source}: page did not load ({e.WebErrorStatus}). Check isolated mode (Network) and the device's Health tab.");
             UpdateBar();
         };
         core.SourceChanged += (_, _) => { if (page == _tabs.SelectedTab) UpdateBar(); };
@@ -314,7 +314,7 @@ internal sealed class BrowserPage : Page
     {
         if (PageDevice() is not { } d)
         {
-            MessageBox.Show(FindForm(), "Scan the network first (Device Discovery), so Camera Finder knows this camera and its video address.",
+            MessageBox.Show(FindForm(), "Scan the network first (Device Manager), so Camera Finder knows this camera and its video address.",
                 "Watch live", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }

@@ -72,7 +72,9 @@ internal sealed class SettingsPage : Page
             Ui.Row(removeCert, clearHistory), _certs));
         _certs.Height = 160;
         _certs.Dock = DockStyle.Top;
-        scroll.Controls.Add(Ui.Card("Service and logs", false, _service, Ui.Row(logs)));
+        var help = Ui.Btn("Tips for the site (F1)");
+        help.Click += (_, _) => { if (FindForm() is { } f) TipsWindow.ShowFor(f); };
+        scroll.Controls.Add(Ui.Card("Help, service and logs", false, _service, Ui.Row(help, logs)));
         scroll.Controls.Add(Ui.Card("Scanning and security", false, grid, Ui.Row(save)));
         Controls.Add(scroll);
     }
@@ -97,7 +99,7 @@ internal sealed class SettingsPage : Page
         _consent.Checked = s.IsolationConsent;
         var svc = _shell.Services;
         _service.Text = $"Network: {svc.Mode switch { NetworkMode.Service => "Camera Finder network service connected", NetworkMode.InProcess => "running as administrator (service not installed)", _ => "not available" }}. " +
-                        $"Service log: {ServiceHost.LogDir}. App log: {AppServices.LogDir}. Inventory: {DeviceStore.DefaultPath}.";
+                        $"Service log: {ServiceHost.LogDir}. App log: {AppServices.LogDir}. Saved devices: {DeviceStore.DefaultPath}.";
         LoadCerts();
     }
 

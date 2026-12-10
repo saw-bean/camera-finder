@@ -15,6 +15,7 @@ public enum DiscoverySource
     WsDiscovery = 32, // answered WS-Discovery but is not ONVIF (Windows PCs, WSD printers)
     Neighbor = 64,    // already in Windows' neighbor (ARP) table for the adapter
     Ping = 128,       // answered an ICMP echo during the ping sweep
+    Manual = 256,     // added by hand (Device Manager → Add by IP)
 }
 
 /// <summary>What kind of device it is, as far as the evidence goes (see <see cref="Device.Confidence"/>).</summary>

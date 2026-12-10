@@ -214,7 +214,7 @@ internal sealed class ConfigureView : Panel
 
         _forms[Notes] = new FormGrid()
             .Row("Name", _friendly).Row("Web page address", _webUrl).Row("Notes", _notes)
-            .Line(Hint("Saved in Camera Finder (Inventory), not on the device. The name shows in the device list."));
+            .Line(Hint("Saved in Camera Finder (Device Manager → Saved devices), not on the device. The name shows in the device list."));
         _forms[General] = new FormGrid()
             .Row("Camera name", _name).Row("Location", _location).Row("Host name", _hostname).Line(_identity)
             .Line(Hint("The camera name and location are what recorders and VMS software see over ONVIF."));
@@ -589,7 +589,7 @@ internal sealed class ConfigureView : Panel
             Vendor = existing?.Vendor ?? d.Vendor, Model = existing?.Model ?? d.Model ?? d.Name, Hostname = existing?.Hostname ?? d.Hostname,
             Category = existing?.Category ?? (d.Category == DeviceCategory.Unknown ? null : Device.CategoryName(d.Category)),
         };
-        try { save(p); return (true, "Saved in Camera Finder (Inventory)."); }
+        try { save(p); return (true, "Saved in Camera Finder (Saved devices)."); }
         catch (ArgumentException ex) { return (false, ex.Message); }
     }
 
