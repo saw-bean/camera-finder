@@ -12,13 +12,12 @@ It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it
 
 | Page | |
 |---|---|
-| **Dashboard** | Ethernet link and IP configuration, isolated mode, devices found / reachable, IP conflicts, latest devices. |
-| **Device Discovery** | The scan, the device list (type + confidence, manufacturer, ports) and the selected device's live panel. Right-click: open web/HTTPS, RTSP info, copy IP/MAC, details, save profile, reconnect, diagnose, forget. |
-| **Device Inventory** | Saved devices with names, types, notes, links and ports (SQLite). Follows a device by MAC when its IP changes. CSV/JSON export, JSON import. |
-| **Network Manager** | Every adapter's full configuration; isolated mode with the saved original settings and every change; add an address by hand (with conflict checks). |
-| **Browser** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. |
-| **Device & Network Diagnosis** | Check or fix a device (status, live view, ping, path, ports, change IP, clock, restart, compatibility mode for old camera plugins) and the network (link, DHCP, duplicate IPs, subnet mismatch, gateways, ARP, routes), with tips. |
-| **Discovery History** | Every scan, and what is new or gone since the one before. |
+| **Sites** | The site you are plugged into: Ethernet link and addresses, what the last scan found, the latest devices. Customer sites come next. |
+| **Device Manager** | The scan and one device list (type + confidence, plain-language status, maker, ports) with filters, search, Add by IP and actions on several devices at once. Each device opens on its own page: Overview, Live view, Channels, Configure, Health, Logs. |
+| **Network** | Every adapter's full configuration; isolated mode with the saved original settings and every change; addresses by hand. Network diagnosis (link, DHCP, duplicate IPs, subnet mismatch, gateways, ARP, routes) and ping / trace / port check to any address. |
+| **Web pages** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. Compatibility mode for old camera plugins. |
+| **Activity** | The session log, and every past scan with what is new or gone since the one before. |
+| **Settings** | Scanning, SNMP, logins, browser, theme, trusted certificates, logs, tips (F1). Saved devices (names, notes, CSV/JSON) open from Device Manager. |
 | **Settings** | Candidate ranges, timeouts, concurrency, extra ports, SNMP, logins, theme, trusted certificates. |
 
 ## How it works
@@ -54,7 +53,7 @@ To publish an update (maintainers): push a version tag, e.g. `git tag v0.2.0 && 
 ## Use
 
 1. Plug the laptop into the device or its switch. Wi-Fi can stay connected (it is never changed).
-2. Start **Camera Finder**, open **Device Discovery**, pick the **Ethernet** adapter, press **Scan**. The first time, it asks to start isolated mode on that port.
+2. Start **Camera Finder**, open **Device Manager**, pick the **Ethernet** adapter, press **Scan**. The first time, it asks to start isolated mode on that port.
 3. Wait for the listen time (30 s default - longer finds more quiet devices).
    Looking for one device? Type its IP or MAC (or the last digits of the MAC on its label, e.g. `3456`) in **Stop when found** before pressing Scan: the scan stops as soon as it appears and selects it. **Stop** at any time also keeps everything found so far.
 4. Double-click a device, or right-click → **Open web interface**. It opens in the built-in browser.
@@ -101,7 +100,7 @@ Avigilon, Uniview, Hanwha's newer models and most others are found through ONVIF
 
 **Video stream bandwidth (RTSP)** plays the camera's stream with Camera Finder's own RTSP client (RTP over TCP) and shows, every second, the Mbit/s on the wire, frames per second, key-frame spacing, peak and average, and any packets the camera skipped, with a two-minute graph and the bitrate limit configured in the camera as a dashed line. Pick the main or sub stream when the camera has several. It measures one viewer's copy of the stream; the NVR pulls its own copy, so a camera's total load is this times the number of viewers.
 
-**Live view delay** is for "the live view lags, whatever stream settings I change". From the live stream the panel measures, for every camera: the time to the first picture (what makes a live view slow to open), how unevenly frames arrive (a player must buffer that much, and buffering is delay), and whether the delay builds up over time (the path cannot keep up). **Measure camera delay (flash test)** times the camera itself: the laptop screen flips between a checkerboard and its inverse; point the camera at the screen and the app times how long each flip takes to show up in the camera's stream (the flip makes the camera send one much bigger frame, so nothing has to be decoded). That is the camera + network delay with no NVR in between. If it is fast (typically 0.1-0.5 s) but the live view you watch lags seconds, the diagnosis explains that the delay is added after the camera - the NVR, the viewing software's buffer setting, a cloud/P2P app or the viewing PC - and what to change; if the camera itself is slow, it lists the camera settings that hold frames back.
+**Live view delay** is for "the live view lags, whatever stream settings I change". From the live stream the panel measures, for every camera: the time to the first picture (what makes a live view slow to open), how unevenly frames arrive (a player must buffer that much, and buffering is delay), and whether the delay builds up over time (the path cannot keep up). The numbers are on the device's **Health** tab; when the delay is in the camera, the diagnosis lists the camera settings that hold frames back, and otherwise points at what comes after it (the NVR, the viewing software's buffer, a cloud/P2P app or the viewing PC).
 
 **Health check** works out what is wrong with a camera and says so in plain words. It runs in four steps:
 

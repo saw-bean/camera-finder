@@ -13,33 +13,32 @@ the Ethernet port a temporary address in that range - only that port, never Wi-F
 its page opened in the built-in browser. When you are done, **Restore network** (or closing Camera Finder) puts the
 port back exactly as it was.
 
-## Pages
+## The six areas
 
-| Page | What it is for |
+| Area | What it is for |
 |---|---|
-| **Dashboard** | The Ethernet adapter and its link, isolated mode, how many devices were found and are reachable, IP conflicts, the latest devices, quick actions. |
-| **Device Discovery** | The scan: pick the adapter, Scan, the device list and the selected device's panel (health, live bandwidth, video, switch port). Right-click a device for every action. |
-| **Device Inventory** | Devices you saved, with a name, type, notes, links and ports. A saved device follows its MAC when its IP changes. Export to CSV/JSON, import JSON. |
-| **Network Manager** | Every adapter's full configuration; isolated mode (start, restore, the saved original settings and every change); add an address by hand. |
-| **Browser** | Device web interfaces in tabs: back/forward/refresh/home, zoom, full screen, downloads, history. Each device gets its own browser session. |
-| **Device & Network Diagnosis** | Everything to check or fix a device or the network in one place: status, live view, ping, path, ports, change IP, set clock, restart, compatibility mode; network diagnosis, ARP, routes; tips for common problems. |
-| **Discovery History** | Every scan and what it found, with what is new and what is gone since the scan before. |
-| **Settings** | Candidate ranges, timeouts and concurrency, extra ports, SNMP, login reuse, browser, theme, trusted certificates, logs. |
+| **Sites** | The site you are plugged into: the Ethernet link and its addresses, what the last scan found, the latest devices. (Customer sites with their own devices, logins and notes come in the next version.) |
+| **Device Manager** | The scan and the device list: filters (All, Cameras, Recorders, Network gear, Problems), search, Add by IP, several devices at once. Click a device to open its page (Overview, Live view, Configure, Health, Logs). |
+| **Network** | **Connection**: every adapter's full configuration, isolated mode (start, restore, the saved original settings and every change), add an address by hand. **Diagnosis**: the network diagnosis, ARP, routes, adapters, and ping / trace / port check to any address. |
+| **Web pages** | Device web interfaces in tabs: back/forward/refresh/home, zoom, full screen, downloads, history. Each device gets its own browser session. |
+| **Activity** | **This session**: everything Camera Finder did and found. **Past scans**: every scan and what it found, with what is new and what is gone since the scan before. |
+| **Settings** (bottom of the sidebar) | Candidate ranges, timeouts and concurrency, extra ports, SNMP, login reuse, browser, theme, trusted certificates, logs, and the tips (F1). |
 
 ## A typical job
 
 1. Plug into the device or the site's camera switch. Keep Wi-Fi connected if you want internet - it is not touched.
-2. **Device Discovery** → pick the **Ethernet** adapter → **Scan**. The first time, Camera Finder asks to start
+2. **Device Manager** → pick the **Ethernet** adapter → **Scan** (F5). The list is empty until you scan. The first time, Camera Finder asks to start
    isolated mode on that port. (Tick *Don't ask again* if you like.)
-3. The list fills in. *Type* says what each device is, with "Possibly ..." when the evidence is thin. Right-click
-   → **View details** shows why.
-4. Click a device to open it: its status, live view and settings. **Open web page** opens its web page in the **Browser**.
-   The panel on the right shows how the device is doing. See *The device panel* below.
-5. Configure the device. Use **Save device profile / notes…** to remember it for next time.
+3. The list fills in. *Type* says what each device is, with "Possibly ..." when the evidence is thin. The device's
+   Overview tab (*About this device*) shows why. Use the filters (**Problems** shows only what needs attention) or the
+   search box (Ctrl+F) to find a device. A device the scan does not list: **Add by IP**.
+4. Click a device to open its page: its status, live view, settings, health checks and log. **Open web page** opens
+   its web page under **Web pages**. See *The device list and a device's page* below.
+5. Configure the device (**Configure** tab). **Configure → Name & notes** remembers it for next time.
 6. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
-## The device list and the device view
+## The device list and a device's page
 
 The list fills the page. Its **Status** column says how each device is doing, in plain words. After a scan, every
 device is checked in the background a few at a time: online, login, clock, what the camera's own log shows (restarts,
@@ -48,8 +47,17 @@ clock is 3 hours behind", "✕ The camera's link is running at only 10 Mbit/s". 
 sentence and what to do. Problems are also written to the Activity log. A device in another address range shows
 "open it to check it". The background check never adds a temporary IP; opening the device does.
 
-**Click a device** to open it full-page (the device view). **← All devices** goes back to the list. A device with no
-IP ("Has no IP") is given one when you click it. The device view checks the device fully, video included:
+**Several devices at once:** Ctrl-click or Shift-click devices (Ctrl+A picks every device shown, e.g. after the
+**Cameras** filter). A bar above the list then offers **Change IP…**, **Sync time**, **Restart…** and **Export…**; the
+right-click menu has the same. Only cameras are changed; other devices in the selection are left out.
+
+**Saved devices…** (under the list) opens every device you gave a name or notes, with CSV/JSON export and JSON import.
+**Export ▾** saves the devices shown, the selected ones or all of them as CSV. The line under the list is the latest
+thing Camera Finder did; click it to open **Activity**.
+
+**Click a device** to open its page in place of the list. **← Back** (or Backspace / Esc) goes back to the list; the
+line next to it says where you are. A device with no IP ("Has no IP") is given one when you click it. The device's page
+checks it fully, video included:
 
 - **At the top** is the device's name and what it is (camera, switch, computer…), then one sentence in plain words
   about how it is doing:
@@ -59,13 +67,15 @@ IP ("Has no IP") is given one when you click it. The device view checks the devi
   - grey: still checking or **still finding out what the device is**
 
   Underneath, it says **what to do** about it.
-- **Open web page**, **Log in** and **More** (diagnose this device, change IP, set the clock, restart, copy the IP
+- **Open web page**, **Log in** and **More** (health checks, change IP, set the clock, restart, copy the IP
   address). **Fix clock** appears only when the camera's clock is wrong. **Log in** asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
   its video, and remembered for next time.
 - **Tabs:**
   - **Overview** has one plain line for each area, each with a mark (✓, !, ✕), a sentence and what to do. **What it
     is** says, for example, "A camera (Dahua). Confirmed: it answers as one over ONVIF." For cameras there are also
-    **Connection**, **Login**, **Video**, **Picture**, **Network use** and **Clock** lines.
+    **Connection**, **Login**, **Video**, **Picture**, **Network use** and **Clock** lines. Below them, **About this
+    device** lists everything known about it: IP, MAC, maker, model, ports, and from the camera itself its firmware,
+    serial number, network settings and video streams. **Copy details** copies it for a ticket.
   - **Live view** (cameras only) plays the camera's video right in the app. Use it when the camera's web page asks
     you to install a plugin (Dahua, Hikvision and others ask for an old *webplugin.exe* / ActiveX player). Modern
     browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
@@ -74,11 +84,11 @@ IP ("Has no IP") is given one when you click it. The device view checks the devi
   - **Configure** (every device): settings, read from the device and saved back without opening its web page. See
     *Configure a device* below.
   - **Channels** (recorders only): every channel, its camera video and its recording.
-  - **Details** lists everything known about the device: IP, MAC, maker, model, ports, and from the camera itself its
-    firmware, serial number, network settings and video streams. **Copy details** copies it for a ticket.
-
-The numbers and graphs (bandwidth, stream address, delay, switch port, path, full diagnosis) are not in the panel:
-they're on the **Diagnosis** page, under **This device**. The link at the bottom of Overview goes there.
+  - **Health**: quick checks (**Check again**, **Ping**, **Trace the path**, **Open ports**, **Check port**,
+    **Compatibility mode**), then the numbers and graphs: video stream and its address, bandwidth graph, video check,
+    live view delay, switch port, network path and the full diagnosis (with events and raw data). The link at the
+    bottom of Overview goes there.
+  - **Logs**: every line Camera Finder logged about this device in this session.
 
 Click a device to open it; **Open web page** is its first button.
 
@@ -89,7 +99,7 @@ install the plug-in"** in their live view. That plugin is an old Internet Explor
 Edge and the browser in Camera Finder can't run it, so installing it does nothing there. When a page asks for it, a
 yellow bar appears in the Browser with two ways to get the video:
 
-- **▶ Watch live in Camera Finder** (best): plays the camera's video in the device panel's Live view tab, straight
+- **▶ Watch live in Camera Finder** (best): plays the camera's video in the device's Live view tab, straight
   from the camera after its login. No plugin needed.
 - **Open in compatibility mode**: opens the same page in a separate window that uses the Internet Explorer engine
   built into Windows. There the page's own plugin can be installed once (click its download link and run it; it comes
@@ -106,7 +116,7 @@ device**. **Undo changes** puts back what the device has, and **Read again** rea
 
 | Section | For | What you can change |
 |---|---|---|
-| **Name & notes** | every device | The name Camera Finder shows, its web page address, notes. Saved in Camera Finder (Inventory), not on the device. |
+| **Name & notes** | every device | The name Camera Finder shows, its web page address, notes. Saved in Camera Finder (Saved devices), not on the device. |
 | **General** | cameras (ONVIF) | Camera name and location (as recorders and VMS software see them), host name. Shows maker, model, firmware and serial. |
 | **Network** | cameras (ONVIF) | Fixed address (IP, mask, gateway) or DHCP, DNS servers. A new IP moves the camera straight away and Camera Finder follows it. |
 | **Date & time** | cameras (ONVIF) | Time server (NTP) or this laptop's time, and the time zone. |
@@ -121,14 +131,14 @@ administrator login. Anything a camera doesn't share over ONVIF is listed at the
 ### Fix a camera's clock
 
 When a camera's clock is off by a minute or more, a **Fix clock** button appears next to **Log in**. It's also under
-**More → Set the camera's clock…**, right-click → **Camera ▸ Set the clock…** and Diagnosis → **Fix cameras**. You can:
+**More → Set the camera's clock…** and right-click → **Camera ▸ Set the clock…**. You can:
 
 - **Set it to this laptop's time now.** Quick, but it can drift again.
 - **Keep it right with a time server (NTP).** Enter the recorder's address (most recorders are time servers) or the
   site's time server. The camera must be able to reach it.
 
-To set every camera at once: right-click → **Camera ▸ Clocks of several cameras…**, tick the cameras and press
-**Set clocks**.
+To set several cameras at once: select them in Device Manager (Ctrl-click, or the **Cameras** filter and Ctrl+A) →
+**Sync time**, then press **Set clocks**.
 
 ### Change a camera's IP address
 
@@ -137,7 +147,8 @@ choose DHCP. It uses the camera's login and ONVIF, so it works for any brand tha
 own tool. The camera moves straight away; some restart (about a minute). Camera Finder then finds it at the new
 address, adding a temporary address on the laptop if the new one is in another range.
 
-**Several cameras at once:** right-click → **Camera ▸ IPs of several cameras…**. Enter the first address
+**Several cameras at once:** select them in Device Manager (Ctrl-click, or the **Cameras** filter and Ctrl+A) →
+**Change IP…**. Enter the first address
 (e.g. `192.168.1.101`), mask and gateway, and press **Fill in**. Addresses already in use and the gateway are skipped.
 Double-click a new address to change it by hand. For cameras with no saved login, the login in the dialog is used.
 The result of each camera shows in the list, and cameras that failed stay ticked so you can fix their login and try
@@ -155,33 +166,32 @@ example: "16 channels: 15 with a camera sending video, 14 recording. Not recordi
 turned on, and its login. Recording status needs ONVIF Profile G, which most current NVRs support. If it isn't shared,
 the tab says so.
 
-## Device & Network Diagnosis
+## Network → Diagnosis
 
-Sidebar → **Diagnosis**. Pick a device at the top: it follows the device selected in Device Discovery, or type any IP
-address. Then pick a tab:
+Sidebar → **Network** → **Diagnosis**. **Diagnose the network** checks the cable, addresses, DHCP, IP conflicts,
+overlapping ranges and gateways, each with what to do. There are also the neighbours (ARP), routes, adapters, a report
+to paste in a ticket, and **ping**, **trace** or a **port check** to any address, also ones the scan did not find.
 
-- **This device**: quick buttons (**Check again**, **Ping**, **Trace the path**, **Open ports**, **Check port**,
-  **Compatibility mode**), then its live measurements: video stream and its address, bandwidth graph, video check,
-  live view delay, switch port, network path and the full diagnosis (with events and raw data).
-- **Fix cameras**: change IP address, set the clock, restart the camera, and IPs or clocks of several cameras at once.
-- **Network**: **Diagnose the network** (cable, addresses, DHCP, IP conflicts, overlapping ranges, gateways, each
-  with what to do), neighbours (ARP), routes, adapters, and a report to paste in a ticket.
-- **Tips**: short answers for the usual problems on site.
+A device's own checks are on its **Health** tab (right-click → **Health checks**, or More → Health checks on its page).
 
-Right-click a device → **Diagnose this device…** (or More → Diagnose this device in the panel) opens this page with
-it picked.
+## Help and shortcuts
 
-## The sidebar
+**F1** (or Settings → **Tips for the site**) opens short answers for the usual problems on site.
 
-- **Dashboard**
-- **Devices**: Device Discovery (scan and the device panel), Browser (device web pages), Diagnosis, Inventory (saved
-  devices and notes), History (past scans).
-- **This laptop & app**: Network Manager (isolated mode, addresses on this laptop), Settings.
+| Key | Does |
+|---|---|
+| F5 | Scan |
+| Ctrl+F | Search the device list |
+| Enter | Open the selected device |
+| Backspace or Esc | Back to the list |
+| Ctrl+A | Select every device shown |
+| F1 | Tips |
 
 ## The right-click menu
 
-Open web page (also HTTPS, or in your own browser) · Diagnose this device · Check again · **Camera ▸** (change IP, set
-the clock, restart, several cameras) · **Copy ▸** (IP, MAC) · Save profile / notes · Forget device.
+Open web page (also HTTPS, or in your own browser) · Health checks · Check again · **Camera ▸** (change IP, set the
+clock, restart) · **Copy ▸** (IP, MAC) · Save profile / notes · Forget device. With several devices selected: Change IP
+addresses · Sync time · Restart · Export · Copy IP addresses.
 
 ## Devices with no IP address (found by MAC only)
 
@@ -217,7 +227,7 @@ the address. Not available in safe mode.
 - The original settings are **saved before** the first change and **compared after** restoring.
 - Every change is recorded before it is made. If Camera Finder or Windows stops unexpectedly, the **Camera Finder
   Network** service undoes the changes automatically (straight away, or at the next start).
-- **Safe mode** (Device Discovery) changes nothing at all: it only listens and asks.
+- **Safe mode** (Device Manager) changes nothing at all: it only listens and asks.
 
 The changes are made by the Camera Finder Network service, which is installed with the app. The app itself runs
 without administrator rights.
