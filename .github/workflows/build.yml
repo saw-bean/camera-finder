@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   test-linux:
-    runs-on: ubuntu-latest
+    # Pinned: the ubuntu-latest image moved to 26.04 in December 2026, whose package mirrors could not install ffmpeg.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
