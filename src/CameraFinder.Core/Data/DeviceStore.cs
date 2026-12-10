@@ -24,6 +24,8 @@ public sealed record DeviceProfile
     public List<int> CustomPorts { get; init; } = new();
     /// <summary>Saved by the user (Inventory). Unsaved rows are the scan cache ("seen before").</summary>
     public bool Saved { get; init; }
+    /// <summary>The customer site the device was last found at (Sites), or null.</summary>
+    public long? SiteId { get; init; }
     public DateTime FirstSeen { get; init; }
     public DateTime LastSeen { get; init; }
 
@@ -43,7 +45,7 @@ public sealed record HistoryEntry(string Url, string Title, DateTime Visited);
 /// browser history, certificate exceptions and settings. Versioned migrations run on open. No passwords are stored
 /// here: logins stay in the DPAPI-encrypted credential file.
 /// </summary>
-public sealed class DeviceStore : IDisposable
+public sealed partial class DeviceStore : IDisposable
 {
     private readonly SqliteDb _db;
 
@@ -71,7 +73,19 @@ public sealed class DeviceStore : IDisposable
         CREATE TABLE cert_exceptions (host TEXT NOT NULL, thumbprint TEXT NOT NULL, added TEXT NOT NULL, PRIMARY KEY (host, thumbprint));
         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """,
+        // 2: customer sites; devices and scans remember the site they were found at
+        """
+        CREATE TABLE sites (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, address TEXT, contact TEXT, notes TEXT, gateway TEXT, gateway_mac TEXT,
+            ranges TEXT NOT NULL DEFAULT '[]', created TEXT NOT NULL, last_visit TEXT);
+        ALTER TABLE devices ADD COLUMN site_id INTEGER;
+        ALTER TABLE scans ADD COLUMN site_id INTEGER;
+        CREATE INDEX devices_site ON devices(site_id);
+        """,
     };
+
+    /// <summary>The schema version this Camera Finder writes.</summary>
+    public static int LatestSchema => Migrations.Length;
 
     public DeviceStore(string? path = null)
     {
@@ -103,14 +117,15 @@ public sealed class DeviceStore : IDisposable
     /// Records a finished scan in the history and refreshes "last seen" for every device in the inventory cache.
     /// Returns the scan id.
     /// </summary>
-    public long RecordScan(DateTime started, string adapter, IEnumerable<Subnet> ranges, bool safeMode, IReadOnlyCollection<Device> devices)
+    /// <param name="siteId">The customer site the scan was made at: its devices are filed under it.</param>
+    public long RecordScan(DateTime started, string adapter, IEnumerable<Subnet> ranges, bool safeMode, IReadOnlyCollection<Device> devices, long? siteId = null)
     {
         long id = 0;
         var now = DateTime.Now;
         _db.InTransaction(() =>
         {
-            _db.Execute("INSERT INTO scans (started, finished, adapter, ranges, device_count, cameras, safe_mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                started, now, adapter, string.Join(", ", ranges), devices.Count, devices.Count(d => d.Kind == DeviceKind.Camera), safeMode);
+            _db.Execute("INSERT INTO scans (started, finished, adapter, ranges, device_count, cameras, safe_mode, site_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                started, now, adapter, string.Join(", ", ranges), devices.Count, devices.Count(d => d.Kind == DeviceKind.Camera), safeMode, siteId);
             id = _db.LastInsertId;
             foreach (var d in devices)
             {
@@ -127,12 +142,13 @@ public sealed class DeviceStore : IDisposable
 
                 var existing = Find(mac, d.Ip.ToString());
                 if (existing == null)
-                    _db.Execute("INSERT INTO devices (mac, ip, category, vendor, model, hostname, web_url, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        mac, d.Ip.ToString(), category, vendor, model, hostname, web, now, now);
+                    _db.Execute("INSERT INTO devices (mac, ip, category, vendor, model, hostname, web_url, first_seen, last_seen, site_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        mac, d.Ip.ToString(), category, vendor, model, hostname, web, now, now, siteId);
                 else
                     _db.Execute("UPDATE devices SET ip = ?, mac = COALESCE(mac, ?), vendor = COALESCE(?, vendor), model = COALESCE(?, model), hostname = COALESCE(?, hostname), " +
-                                "web_url = COALESCE(?, web_url), category = CASE WHEN saved = 1 AND category IS NOT NULL THEN category ELSE ? END, last_seen = ? WHERE id = ?",
-                        d.Ip.ToString(), mac, vendor, model, hostname, web, category, now, existing.Id);
+                                "web_url = COALESCE(?, web_url), category = CASE WHEN saved = 1 AND category IS NOT NULL THEN category ELSE ? END, last_seen = ?, " +
+                                "site_id = COALESCE(?, site_id) WHERE id = ?",
+                        d.Ip.ToString(), mac, vendor, model, hostname, web, category, now, siteId, existing.Id);
             }
         });
         return id;
@@ -161,14 +177,15 @@ public sealed class DeviceStore : IDisposable
         string urls = JsonSerializer.Serialize(p.CustomUrls), ports = JsonSerializer.Serialize(p.CustomPorts);
         if (existing == null)
         {
-            _db.Execute("INSERT INTO devices (mac, ip, friendly_name, category, vendor, model, hostname, notes, web_url, custom_urls, custom_ports, saved, first_seen, last_seen) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            _db.Execute("INSERT INTO devices (mac, ip, friendly_name, category, vendor, model, hostname, notes, web_url, custom_urls, custom_ports, saved, first_seen, last_seen, site_id) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                 p.Mac?.ToUpperInvariant(), p.Ip, p.FriendlyName, p.Category, p.Vendor, p.Model, p.Hostname, p.Notes, p.WebUrl, urls, ports,
-                p.FirstSeen == default ? now : p.FirstSeen, p.LastSeen == default ? now : p.LastSeen);
+                p.FirstSeen == default ? now : p.FirstSeen, p.LastSeen == default ? now : p.LastSeen, p.SiteId);
             return Get(_db.LastInsertId)!;
         }
-        _db.Execute("UPDATE devices SET friendly_name = ?, category = ?, notes = ?, custom_urls = ?, custom_ports = ?, web_url = COALESCE(?, web_url), saved = 1 WHERE id = ?",
-            p.FriendlyName, p.Category, p.Notes, urls, ports, p.WebUrl, existing.Id);
+        _db.Execute("UPDATE devices SET friendly_name = ?, category = ?, notes = ?, custom_urls = ?, custom_ports = ?, web_url = COALESCE(?, web_url), " +
+                    "site_id = COALESCE(?, site_id), saved = 1 WHERE id = ?",
+            p.FriendlyName, p.Category, p.Notes, urls, ports, p.WebUrl, p.SiteId, existing.Id);
         return Get(existing.Id)!;
     }
 
@@ -203,6 +220,7 @@ public sealed class DeviceStore : IDisposable
         CustomUrls = JsonSerializer.Deserialize<List<string>>((string?)r["custom_urls"] ?? "[]") ?? new(),
         CustomPorts = JsonSerializer.Deserialize<List<int>>((string?)r["custom_ports"] ?? "[]") ?? new(),
         Saved = (long)r["saved"]! == 1,
+        SiteId = r.TryGetValue("site_id", out var site) && site is long sid ? sid : null,
         FirstSeen = Date(r["first_seen"]),
         LastSeen = Date(r["last_seen"]),
     };

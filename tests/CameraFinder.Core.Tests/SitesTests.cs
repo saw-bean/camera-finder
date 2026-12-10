@@ -1,0 +1,164 @@
+using System.Net;
+using CameraFinder.Core.Data;
+using CameraFinder.Core.Export;
+using CameraFinder.Core.Health;
+using CameraFinder.Core.Model;
+using CameraFinder.Core.Net;
+
+static partial class Tests
+{
+    // ---------- Sites, site files, service report, security check, camera passwords ----------
+
+    public static void TestSitesAreStoredAndDevicesFiled()
+    {
+        string path = TempDb();
+        using var store = new DeviceStore(path);
+        var mall = store.SaveSite(new Site { Name = "Northgate Mall", Address = "1 Main St", Ranges = new() { "172.30.1.0/24" }, Gateway = "172.30.1.1" });
+        Assert.True(mall.Id > 0 && mall.Ranges.Single() == "172.30.1.0/24", "site saved");
+        var cam = new Device(IPAddress.Parse("172.30.1.129")) { Mac = "00:40:8c:00:01:29", Vendor = "Axis" };
+        store.RecordScan(DateTime.Now, "Ethernet", new[] { Subnet.Parse("172.30.1.0/24") }, false, new[] { cam }, mall.Id);
+        Assert.Equal(1, store.GetSite(mall.Id)!.DeviceCount, "the scan's devices are filed under the site");
+        Assert.Equal(mall.Id, store.SiteDevices(mall.Id).Single().SiteId ?? 0, "device knows its site");
+
+        // A scan without a site keeps the device where it is.
+        store.RecordScan(DateTime.Now, "Ethernet", Array.Empty<Subnet>(), false, new[] { cam });
+        Assert.Equal(1, store.GetSite(mall.Id)!.DeviceCount, "still filed under the site");
+
+        bool threw = false;
+        try { store.SaveSite(new Site { Name = "X", Ranges = new() { "not a range" } }); } catch (ArgumentException) { threw = true; }
+        Assert.True(threw, "bad ranges refused");
+        threw = false;
+        try { store.SaveSite(new Site { Name = "  " }); } catch (ArgumentException) { threw = true; }
+        Assert.True(threw, "a site needs a name");
+
+        store.DeleteSite(mall.Id);
+        Assert.True(store.Sites().Count == 0 && store.Devices(false).Single().SiteId == null, "deleting a site keeps its devices");
+    }
+
+    public static void TestSiteIsRecognizedFromTheNetwork()
+    {
+        var mall = new Site { Id = 1, Name = "Mall", Gateway = "192.168.1.1", GatewayMac = "00:11:22:33:44:55", Ranges = new() { "192.168.1.0/24" } };
+        var clinic = new Site { Id = 2, Name = "Clinic", Gateway = "192.168.1.1", GatewayMac = "AA:BB:CC:DD:EE:FF", Ranges = new() { "192.168.1.0/24" } };
+        var plaza = new Site { Id = 3, Name = "Plaza", Gateway = "10.8.0.1", Ranges = new() { "10.8.0.0/16" } };
+        var sites = new[] { mall, clinic, plaza };
+        var home = new[] { Subnet.Parse("192.168.1.0/24") };
+
+        var m = SiteMatcher.Match(sites, new NetworkFingerprint(new[] { "192.168.1.1" }, "aa-bb-cc-dd-ee-ff", home));
+        Assert.True(m?.Site.Name == "Clinic" && m.Score == 3, "the router's MAC tells two look-alike networks apart");
+        Assert.True(SiteMatcher.Match(sites, new NetworkFingerprint(new[] { "192.168.1.1" }, null, home)) == null,
+            "same gateway and range at two sites: no guess");
+        var p = SiteMatcher.Match(sites, new NetworkFingerprint(new[] { "10.8.0.1" }, null, new[] { Subnet.Parse("10.8.4.0/24") }));
+        Assert.True(p?.Site.Name == "Plaza" && p.Score == 2, "gateway and an overlapping range");
+        Assert.True(SiteMatcher.Match(sites, new NetworkFingerprint(Array.Empty<string>(), null, new[] { Subnet.Parse("172.16.0.0/24") })) == null, "unknown network");
+
+        var learned = SiteMatcher.Learn(plaza, new NetworkFingerprint(new[] { "10.8.0.1" }, "00:aa:00:bb:00:cc", new[] { Subnet.Parse("10.9.0.0/24") }));
+        Assert.True(learned.GatewayMac == "00:AA:00:BB:00:CC" && learned.Ranges.Contains("10.9.0.0/24") && learned.Ranges.Count == 2, "a visit teaches the site");
+    }
+
+    public static void TestSiteFileIsEncryptedAndChecked()
+    {
+        var package = new SitePackage
+        {
+            Site = new Site { Name = "Riverside Clinic", Notes = "Key at front desk" },
+            Devices = new() { new DeviceProfile { Ip = "10.1.1.20", Mac = "00:11:22:33:44:20", FriendlyName = "Lobby", Saved = true } },
+            Logins = new() { new SavedLogin("mac:001122334420", "admin", "S3cret-pass") },
+            SnmpCommunity = "clinic-ro",
+        };
+        string file = SiteFile.Write(package, "correct horse 42", iterations: 100_000);
+        Assert.True(!file.Contains("Riverside") && !file.Contains("S3cret") && !file.Contains("clinic-ro"), "nothing readable without the password");
+        var back = SiteFile.Read(file, "correct horse 42");
+        Assert.True(back.Site.Name == "Riverside Clinic" && back.Logins.Single().Password == "S3cret-pass" && back.Devices.Single().FriendlyName == "Lobby"
+                    && back.SnmpCommunity == "clinic-ro", "everything comes back");
+
+        bool Refused(Action a) { try { a(); return false; } catch (ArgumentException) { return true; } }
+        Assert.True(Refused(() => SiteFile.Read(file, "wrong password")), "wrong password refused");
+        string tampered = file.Replace("\"data\":\"", "\"data\":\"A");
+        Assert.True(Refused(() => SiteFile.Read(tampered, "correct horse 42")), "a changed file is refused");
+        Assert.True(Refused(() => SiteFile.Read("{}", "x")), "not a site file");
+        Assert.True(Refused(() => SiteFile.Write(package, "short")), "too short a password");
+
+        // Importing it: a site of the same name gets "(imported)".
+        using var store = new DeviceStore(TempDb());
+        store.SaveSite(new Site { Name = "Riverside Clinic" });
+        var (site, skipped) = store.ImportSite(back.Site, back.Devices);
+        Assert.True(site.Name == "Riverside Clinic (imported)" && site.DeviceCount == 1 && skipped.Count == 0, site.Name);
+        Assert.True(store.Devices(true).Single().FriendlyName == "Lobby", "devices imported and saved");
+    }
+
+    public static void TestServiceReport()
+    {
+        var log = new[]
+        {
+            "[09:01:02] Scan started on Ethernet.",
+            "[09:05:10] 10.0.5.21: change address to 10.0.5.101/24: Done. The camera now uses 10.0.5.101.",
+            "[09:06:00] 10.0.5.22: set clock (NTP 10.0.5.2): Done.",
+            "[09:07:00] 10.0.5.23: restart: The camera is restarting.",
+            "[09:08:00] 10.0.5.24: Configure (Video): Saved.",
+            "[09:09:00] 10.0.5.25: change password of \"admin\": Done.",
+            "[09:10:00] 00:01:02:03:04:05 is now at 192.168.254.100: double-click it to open http://192.168.254.100/.",
+            "[09:11:00] 10.0.5.21: found the video stream at rtsp://10.0.5.21/live (asked 3 address(es)).",
+        };
+        var changes = ServiceReport.Changes(log);
+        Assert.Equal(6, changes.Count, "changes picked from the log: " + string.Join(" | ", changes));
+        var input = new ReportInput
+        {
+            SiteName = "Northgate <Mall>", Technician = "Sabin", Notes = "Replaced patch cable on Gi1/0/14.",
+            Devices = new[]
+            {
+                new ReportDevice("Front entrance", "10.0.5.101", "00:40:8C:00:00:21", "Camera", "Axis", "P3245", StatusLevel.Problem, "The link runs at 10 Mbit/s.", "Re-terminate the cable."),
+                new ReportDevice("Lobby", "10.0.5.9", null, "Camera", "Hanwha", null, StatusLevel.Good, "Online, no problems.", null),
+            },
+            Changes = changes,
+        };
+        string html = ServiceReport.Html(input);
+        Assert.True(html.Contains("Northgate &lt;Mall&gt;") && !html.Contains("<Mall>"), "text is escaped");
+        Assert.True(html.Contains("Re-terminate the cable.") && html.Contains("Replaced patch cable") && html.Contains("10.0.5.101"), "content in the report");
+        Assert.True(html.IndexOf("10.0.5.9<", StringComparison.Ordinal) < html.LastIndexOf("10.0.5.101<", StringComparison.Ordinal), "devices sorted by address");
+        string text = ServiceReport.Text(input);
+        Assert.True(text.Contains("2 devices checked, 1 with a problem") && text.Contains("-> Re-terminate"), text);
+    }
+
+    public static void TestSecurityCheck()
+    {
+        var onvif = new OnvifReport { Answered = true, OpenWithoutLogin = true };
+        var all = SecurityCheck.Run(new[] { 21, 23, 80, 554 }, DiscoverySource.Ssdp | DiscoverySource.Onvif, onvif);
+        Assert.True(all.Select(f => f.Code).SequenceEqual(new[] { "telnet", "onvif-open", "ftp", "no-https", "upnp" }), string.Join(",", all.Select(f => f.Code)));
+        var line = SecurityCheck.Line(all);
+        Assert.True(line.Level == StatusLevel.Attention && line.Text.StartsWith("5 open doors"), line.Text);
+
+        var clean = SecurityCheck.Run(new[] { 80, 443, 554 }, DiscoverySource.Onvif, new OnvifReport { Answered = true, OpenWithoutLogin = false });
+        Assert.True(clean.Count == 0 && SecurityCheck.Line(clean).Level == StatusLevel.Good, "nothing open");
+        var https = new OnvifReport { Answered = true };
+        https.Protocols["HTTPS"] = (true, 443);
+        Assert.True(SecurityCheck.Run(new[] { 80 }, DiscoverySource.None, https).Count == 0, "HTTPS turned on (ONVIF says so) counts");
+    }
+
+    public static async Task TestOnvifChangePassword()
+    {
+        Assert.True(OnvifAdmin.PasswordProblem("admin", "admin123") != null && OnvifAdmin.PasswordProblem("admin", "short1") != null
+                    && OnvifAdmin.PasswordProblem("admin", "onlyletters") != null && OnvifAdmin.PasswordProblem("admin", "Site-2026-cam") == null, "password rules");
+        var login = new Credentials("admin", "old-pass-1");
+        const string users = "<tds:GetUsersResponse><tds:User><tt:Username>admin</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>" +
+                             "<tds:User><tt:Username>viewer</tt:Username><tt:UserLevel>User</tt:UserLevel></tds:User></tds:GetUsersResponse>";
+        var (port, seen, stop) = FakeOnvif(req => req switch
+        {
+            _ when req.Contains("GetUsers") => users,
+            _ when req.Contains("SetUser") => "<tds:SetUserResponse/>",
+            _ => null,
+        });
+        try
+        {
+            var (list, problem) = await OnvifAdmin.GetUsersAsync(IPAddress.Loopback, port, login, null, CancellationToken.None);
+            Assert.True(problem == null && list!.Count == 2 && list[1].Level == "User", problem ?? "");
+            var r = await OnvifAdmin.SetPasswordAsync(IPAddress.Loopback, port, login, null, "viewer", "New<Pass>99", CancellationToken.None);
+            Assert.True(r.Ok, r.Message);
+            string set;
+            lock (seen) set = seen.Single(x => x.Contains("SetUser"));
+            Assert.True(set.Contains("<tt:Username>viewer</tt:Username>") && set.Contains("<tt:Password>New&lt;Pass&gt;99</tt:Password>")
+                        && set.Contains("<tt:UserLevel>User</tt:UserLevel>"), "keeps the user's level, escapes the password");
+            var none = await OnvifAdmin.SetPasswordAsync(IPAddress.Loopback, port, login, null, "ghost", "Another-pass-7", CancellationToken.None);
+            Assert.True(!none.Ok && none.Message.Contains("no user"), none.Message);
+        }
+        finally { await stop(); }
+    }
+}

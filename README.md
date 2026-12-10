@@ -12,11 +12,11 @@ It works at Layer 2 (Ethernet/ARP), which every networked device must use, so it
 
 | Page | |
 |---|---|
-| **Sites** | The site you are plugged into: Ethernet link and addresses, what the last scan found, the latest devices. Customer sites come next. |
+| **Sites** | One per customer: devices, site login and SNMP community (encrypted), notes. Recognized by the router's MAC, gateway and ranges after a scan. Service report (HTML/PDF or text). Encrypted site files (.cfsite) to move a site between laptops. |
 | **Device Manager** | The scan and one device list (type + confidence, plain-language status, maker, ports) with filters, search, Add by IP and actions on several devices at once. Each device opens on its own page: Overview, Live view, Channels, Configure, Health, Logs. |
 | **Network** | Every adapter's full configuration; isolated mode with the saved original settings and every change; addresses by hand. Network diagnosis (link, DHCP, duplicate IPs, subnet mismatch, gateways, ARP, routes) and ping / trace / port check to any address. |
 | **Web pages** | Microsoft Edge WebView2 in tabs, one isolated session per device; certificate errors shown with an explicit per-certificate trust; downloads, zoom, full screen, history. Compatibility mode for old camera plugins. |
-| **Activity** | The session log, and every past scan with what is new or gone since the one before. |
+| **Activity** | The session log, every past scan with what is new or gone since the one before, and the service report. |
 | **Settings** | Scanning, SNMP, logins, browser, theme, trusted certificates, logs, tips (F1). Saved devices (names, notes, CSV/JSON) open from Device Manager. |
 | **Settings** | Candidate ranges, timeouts, concurrency, extra ports, SNMP, logins, theme, trusted certificates. |
 

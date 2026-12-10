@@ -22,7 +22,7 @@ gateway competition) and the health check.
 | `TestRealWindowsIsolatedNetwork` | Real netsh on a real adapter: backup taken; joined address is a normal address that Windows itself uses to reach the device (so the browser works); the internet route and its source address do not change; one-device routes; typed address added/removed; public address refused; the adapter's own address can never be removed; Stop leaves the adapter identical to the backup; a "crash" is undone by Recover. |
 | `TestRealWindowsServicePipe` | The service over its real pipe with the real ACL and caller check; invalid adapter ids refused; when the app disconnects (crash) the network is restored. |
 | Service from the published exe | `sc create` with the real single-file exe, service starts, a foreign program (PowerShell) is refused and the refusal is logged, `sc stop` stops it. |
-| UI smoke test | The published app runs the demo site in light and dark themes and screenshots every area (Sites, Device Manager with its filters and several devices selected, a device's tabs, Network with its Diagnosis tab, Web pages, Activity, Settings) and window. Any UI exception fails the build. Screenshots are attached to each CI run. |
+| UI smoke test | The published app runs the demo site in light and dark themes and screenshots every area (Sites with a demo site, the new-install helper, Device Manager with its filters and several devices selected, a device's tabs, Network with its Diagnosis tab, Web pages, Activity, Settings) and window. Any UI exception fails the build. Screenshots are attached to each CI run. |
 
 ## 3. Hardware tests (before each release)
 

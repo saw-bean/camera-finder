@@ -7,6 +7,8 @@ internal abstract class Page : Panel
 {
     protected Page() { Dock = DockStyle.Fill; Padding = new Padding(0); }
     public abstract string Title { get; }
+    /// <summary>One line under the page title: what the page is for.</summary>
+    public virtual string Subtitle => "";
     /// <summary>Shorter name for the sidebar.</summary>
     public virtual string NavTitle => Title;
     /// <summary>Segoe Fluent Icons glyph for the sidebar.</summary>

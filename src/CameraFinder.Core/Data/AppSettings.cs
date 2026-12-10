@@ -28,6 +28,8 @@ public sealed record AppSettings
     public bool UseIntegratedBrowser { get; init; } = true;
     /// <summary>The user agreed once that Camera Finder may change the Ethernet adapter in isolated mode.</summary>
     public bool IsolationConsent { get; init; }
+    /// <summary>The technician's name, for service reports.</summary>
+    public string? Technician { get; init; }
 
     public const int MinPrefix = ArpSweeper.MaxPrefixToSweepWhole;
 
@@ -53,6 +55,7 @@ public sealed record AppSettings
         if (ExtraPorts.Any(p => p is < 1 or > 65535)) problems.Add("Ports must be 1-65535.");
         if (ExtraPorts.Count > 50) problems.Add("At most 50 extra ports.");
         if (Theme is not ("system" or "light" or "dark")) problems.Add("Theme must be system, light or dark.");
+        if ((Technician?.Length ?? 0) > 120) problems.Add("The technician's name is too long.");
         return problems;
     }
 

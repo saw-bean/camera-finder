@@ -42,8 +42,27 @@ internal sealed class CredentialStore
         var data = Load();
         var json = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { login.User, login.Password }));
         data[key] = Convert.ToBase64String(Protect(json));
-        data[LastUsedKey] = data[key];
+        if (IsDeviceKey(key)) data[LastUsedKey] = data[key]; // a camera's login, not a site's or a community
         Write(data);
+    }
+
+    /// <summary>A device's own login (by MAC or IP, any service), as opposed to a site's login or an SNMP community.</summary>
+    public static bool IsDeviceKey(string key) => key.StartsWith("mac:", StringComparison.Ordinal) || key.StartsWith("ip:", StringComparison.Ordinal);
+
+    /// <summary>The login saved for a customer site.</summary>
+    public static string SiteLoginKey(long siteId) => $"site:{siteId}:login";
+
+    /// <summary>The SNMP read community saved for a customer site.</summary>
+    public static string SiteSnmpKey(long siteId) => $"site:{siteId}:snmp";
+
+    /// <summary>Every saved login's key (not the passwords).</summary>
+    public IReadOnlyList<string> Keys() => Load().Keys.Where(k => k != LastUsedKey).OrderBy(k => k, StringComparer.Ordinal).ToList();
+
+    /// <summary>Forgets every saved login and community.</summary>
+    public void ForgetAll()
+    {
+        _cache = new Dictionary<string, string>();
+        Write(_cache);
     }
 
     public void Forget(string key)

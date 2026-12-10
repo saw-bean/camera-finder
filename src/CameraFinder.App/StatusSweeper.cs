@@ -73,7 +73,8 @@ internal sealed class StatusSweeper
         var result = await tools.Health().RunAsync(d, reach.Source, options, null, ct);
         ct.ThrowIfCancellationRequested();
         string[] evidence;
-        lock (d) evidence = d.Evidence.ToArray();
+        DiscoverySource sources;
+        lock (d) { evidence = d.Evidence.ToArray(); sources = d.Sources; }
         _report(d, PlainStatus.Build(new PlainStatusInput
         {
             Result = result,
@@ -85,6 +86,7 @@ internal sealed class StatusSweeper
             Evidence = evidence,
             LoginUser = login?.User,
             Video = new VideoState { Phase = VideoPhase.Skipped },
+            Sources = sources,
         }));
     }
 }

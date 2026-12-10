@@ -167,7 +167,7 @@ internal sealed class ConfigureView : Panel
 
     // Sections
     private const string Notes = "Name & notes", General = "General", Network = "Network", Time = "Date & time", Video = "Video",
-        Picture = "Picture", SnmpSys = "System (SNMP)", Web = "Web page";
+        Picture = "Picture", Users = "Users & passwords", SnmpSys = "System (SNMP)", Web = "Web page";
     private const string GroupApp = "In Camera Finder", GroupCamera = "Camera (ONVIF)", GroupSnmp = "Device (SNMP)", GroupMore = "More";
 
     // Name & notes
@@ -196,6 +196,14 @@ internal sealed class ConfigureView : Panel
     private readonly ComboBox _dayNight = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _wdr = new() { Text = "Wide dynamic range (bright windows, doorways)", AutoSize = true };
     private readonly CheckBox _blc = new() { Text = "Backlight compensation", AutoSize = true };
+    // Camera: users and passwords
+    private readonly FluentListView _users = Ui.Table(("User", 60), ("Level", 40));
+    private readonly TextBox _newPass = new() { UseSystemPasswordChar = true }, _newPass2 = new() { UseSystemPasswordChar = true };
+    private readonly Label _passCheck = Info();
+    private List<OnvifUser>? _userList;
+    private bool _usersLoaded;
+    /// <summary>A camera password was changed: the device and the user's new login.</summary>
+    public event Action<Device, Credentials>? PasswordChanged;
     // SNMP
     private readonly TextBox _sysName = new(), _sysLocation = new(), _sysContact = new(), _readCommunity = new();
     private readonly TextBox _writeCommunity = new() { UseSystemPasswordChar = true };
@@ -236,6 +244,12 @@ internal sealed class ConfigureView : Panel
         _forms[Picture] = new FormGrid()
             .Row("Brightness", SliderRow(_brightness)).Row("Colour", SliderRow(_saturation)).Row("Contrast", SliderRow(_contrast)).Row("Sharpness", SliderRow(_sharpness))
             .Row("Day / night", _dayNight).Line(_wdr).Line(_blc).Line(Hint("Changes show in Live view once saved."));
+        _users.Height = 150;
+        _users.MinimumSize = new Size(200, 150);
+        _forms[Users] = new FormGrid()
+            .Row("Users", _users).Row("New password", _newPass).Row("Type it again", _newPass2).Line(_passCheck)
+            .Line(Hint("Pick a user, type the new password twice and press Save to device. When it is the login Camera Finder uses, " +
+                       "the new password is saved for this camera. At least 8 characters, letters and numbers; cameras may have stricter rules."));
         _forms[SnmpSys] = new FormGrid()
             .Line(_sysInfo).Row("Name", _sysName).Row("Location", _sysLocation).Row("Contact", _sysContact)
             .Heading("Communities").Row("Read community", _readCommunity).Row("Write community", _writeCommunity)
@@ -264,12 +278,15 @@ internal sealed class ConfigureView : Panel
         _nav.Selected += ShowSection;
         _body.Resize += (_, _) => FitForm();
         _save.Click += async (_, _) => await SaveAsync();
-        _undo.Click += (_, _) => { FillAll(); _result.ForeColor = Theme.TextSecondary; _result.Text = "Back to what the device has."; };
+        _undo.Click += (_, _) => { FillAll(); _newPass.Text = _newPass2.Text = ""; _result.ForeColor = Theme.TextSecondary; _result.Text = "Back to what the device has."; };
         _reload.Click += async (_, _) => await LoadSectionAsync(force: true);
         _stream.SelectedIndexChanged += (_, _) => FillEncoder();
         _fixedIp.CheckedChanged += (_, _) => { _ip.Enabled = _mask.Enabled = _gateway.Enabled = _fixedIp.Checked; };
         _ntp.CheckedChanged += (_, _) => _ntpServer.Enabled = _ntp.Checked;
         _dnsDhcp.CheckedChanged += (_, _) => _dns.Enabled = !_dnsDhcp.Checked;
+        _newPass.TextChanged += (_, _) => CheckPassword();
+        _newPass2.TextChanged += (_, _) => CheckPassword();
+        _users.SelectedIndexChanged += (_, _) => CheckPassword();
         _openWebBtn.Click += (_, _) => { if (_device != null) _openWeb(_device); };
         _compatBtn.Click += (_, _) => { if (_device != null) _openCompat(_device); };
         Clear();
@@ -315,14 +332,16 @@ internal sealed class ConfigureView : Panel
         _device = _target()?.Device;
         _cs = null;
         _sys = null;
-        _camLoaded = _snmpLoaded = false;
+        _userList = null;
+        _camLoaded = _snmpLoaded = _usersLoaded = false;
+        _newPass.Text = _newPass2.Text = "";
         string? keep = _nav.Current;
         _nav.Clear();
         _result.Text = "";
         if (_device is not { } d) { _title.Text = "Configure"; _about.Text = "Select a device."; _status.Text = ""; return; }
         bool camera = d.Kind == DeviceKind.Camera;
         _nav.Add(Notes, GroupApp);
-        if (camera) foreach (var s in new[] { General, Network, Time, Video, Picture }) _nav.Add(s, GroupCamera);
+        if (camera) foreach (var s in new[] { General, Network, Time, Video, Picture, Users }) _nav.Add(s, GroupCamera);
         else _nav.Add(SnmpSys, GroupSnmp);
         _nav.Add(Web, GroupMore);
         _nav.Select(keep != null && _nav.Has(keep) ? keep : camera ? General : Notes);
@@ -335,6 +354,7 @@ internal sealed class ConfigureView : Panel
     public bool HasSettings => _cs != null;
 
     private bool IsCameraSection(string s) => s is General or Network or Time or Video or Picture;
+    // (Users is read and saved on its own: ONVIF GetUsers / SetUser.)
 
     private async void ShowSection(string name)
     {
@@ -348,6 +368,7 @@ internal sealed class ConfigureView : Panel
             Time => "Where the camera gets its time, and its time zone.",
             Video => "Resolution, frame rate and bitrate of each stream.",
             Picture => "Brightness, colour, day/night and backlight.",
+            Users => "The camera's user accounts, and a new password for one of them.",
             SnmpSys => "The name, location and contact that switches, routers and printers share over SNMP.",
             _ => "The device's own web page, for everything else.",
         };
@@ -366,6 +387,26 @@ internal sealed class ConfigureView : Panel
         if (section == Notes) { FillNotes(); SetEnabled(true); _status.Text = ""; return; }
         if (section == Web) { _status.Text = ""; return; }
         if (_busy) return;
+        if (section == Users)
+        {
+            if (_usersLoaded && !force) { SetEnabled(_userList != null); return; }
+            _busy = true;
+            Status(StatusLevel.Checking, $"Reading the users of {t.Name} (ONVIF)…");
+            SetEnabled(false);
+            try
+            {
+                var (list, problem) = await Task.Run(() => OnvifAdmin.GetUsersAsync(t.Device.Ip, t.OnvifPort, t.Login, t.Source, CancellationToken.None));
+                if (_target()?.Device != t.Device) return;
+                _userList = list;
+                _usersLoaded = true;
+                FillUsers(t);
+                if (list == null) Status(StatusLevel.Attention, (problem ?? "The camera did not list its users.") + " Users need an administrator login (Log in).");
+                else Status(StatusLevel.Good, $"{list.Count} user{(list.Count == 1 ? "" : "s")} on the camera.");
+            }
+            catch (Exception ex) { Status(StatusLevel.Problem, "Could not read the users: " + ex.Message); }
+            finally { _busy = false; SetEnabled(_userList != null); }
+            return;
+        }
         if (IsCameraSection(section))
         {
             if (_camLoaded && !force) { SetEnabled(_cs != null); return; }
@@ -438,6 +479,39 @@ internal sealed class ConfigureView : Panel
         FillNotes();
         if (_cs != null) FillCamera(_cs);
         if (_sys != null) FillSnmp(_sys);
+    }
+
+    private void FillUsers(CameraTarget t)
+    {
+        _users.BeginUpdate();
+        _users.Items.Clear();
+        foreach (var u in _userList ?? new List<OnvifUser>())
+        {
+            var item = Ui.Item(u, u.Name, u.Level + (t.Login?.User == u.Name ? "  (Camera Finder logs in as this user)" : ""));
+            _users.Items.Add(item);
+            if (t.Login?.User == u.Name) item.Selected = true;
+        }
+        if (_users.SelectedItems.Count == 0 && _users.Items.Count > 0) _users.Items[0].Selected = true;
+        _users.EndUpdate();
+        CheckPassword();
+    }
+
+    private OnvifUser? PickedUser() => _users.SelectedItems.Count == 1 ? _users.SelectedItems[0].Tag as OnvifUser : null;
+
+    private string? PasswordIssue()
+    {
+        if (PickedUser() is not { } u) return "Pick a user.";
+        if (_newPass.Text.Length == 0) return "";
+        if (OnvifAdmin.PasswordProblem(u.Name, _newPass.Text) is { } why) return why;
+        if (_newPass.Text != _newPass2.Text) return _newPass2.Text.Length == 0 ? "Type it again below." : "The two passwords are not the same.";
+        return null;
+    }
+
+    private void CheckPassword()
+    {
+        var issue = PasswordIssue();
+        _passCheck.Text = issue switch { null => "✓ Ready to save.", "" => "", _ => issue };
+        _passCheck.ForeColor = issue == null ? Theme.Good : Theme.TextSecondary;
     }
 
     private void FillNotes()
@@ -559,6 +633,7 @@ internal sealed class ConfigureView : Panel
             switch (section)
             {
                 case Notes: r = SaveNotes(t); break;
+                case Users: r = await SavePasswordAsync(t); break;
                 case SnmpSys: r = await SaveSnmpAsync(t); break;
                 default:
                     if (_cs is not { } cs) { r = (false, "Read the camera's settings first."); break; }
@@ -571,7 +646,7 @@ internal sealed class ConfigureView : Panel
         catch (Exception ex) { r = (false, ex.Message); }
         finally { _busy = false; _save.Enabled = true; }
 
-        _tools()?.Log($"{t.Device.Ip}: Configure ({section}): {r.Message}");
+        if (section != Users) _tools()?.Log($"{t.Device.Ip}: Configure ({section}): {r.Message}");
         _result.ForeColor = r.Ok ? Theme.Good : Theme.Bad;
         _result.Text = r.Message;
         if (movedTo != null) { _moved(t.Device, movedTo); return; }
@@ -591,6 +666,24 @@ internal sealed class ConfigureView : Panel
         };
         try { save(p); return (true, "Saved in Camera Finder (Saved devices)."); }
         catch (ArgumentException ex) { return (false, ex.Message); }
+    }
+
+    private async Task<(bool, string)> SavePasswordAsync(CameraTarget t)
+    {
+        if (PasswordIssue() is { } issue) return (false, issue.Length > 0 ? issue : "Type the new password.");
+        var u = PickedUser()!;
+        string pw = _newPass.Text;
+        if (MessageBox.Show(FindForm(), $"Change the password of \"{u.Name}\" on {t.Name}?\n\nRecorders and software that log in as \"{u.Name}\" " +
+                "need the new password too, or they lose the camera.", "Change password", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            return (false, "Not changed.");
+        var r = await Task.Run(() => OnvifAdmin.SetPasswordAsync(t.Device.Ip, t.OnvifPort, t.Login, t.Source, u.Name, pw, CancellationToken.None));
+        _tools()?.Log($"{t.Device.Ip}: change password of \"{u.Name}\": {r.Message}");
+        if (r.Ok)
+        {
+            _newPass.Text = _newPass2.Text = "";
+            if (t.Login?.User == u.Name) PasswordChanged?.Invoke(t.Device, new Credentials(u.Name, pw));
+        }
+        return (r.Ok, r.Message + (r.Ok && t.Login?.User == u.Name ? " Camera Finder now uses the new password for this camera." : ""));
     }
 
     private async Task<(bool, string)> SaveSnmpAsync(CameraTarget t)

@@ -53,6 +53,8 @@ public sealed class PlainStatusInput
     public bool Scanning { get; init; }
     /// <summary>Recorders: the channel check (null while not done).</summary>
     public RecorderReport? Recorder { get; init; }
+    /// <summary>How the device was found (UPnP answers count as a security finding).</summary>
+    public DiscoverySource Sources { get; init; }
     /// <summary>Recorders: the channel check is running.</summary>
     public bool RecorderChecking { get; init; }
 }
@@ -161,6 +163,9 @@ public static class PlainStatus
             }
             else if (i.RecorderChecking) items.Add(new("Channels", StatusLevel.Checking, "Checking every channel and whether it records…"));
         }
+
+        // Security: open doors seen by the scan and the check (never tried or guessed).
+        if (snap != null) items.Add(SecurityCheck.Line(SecurityCheck.Run(snap.OpenPorts, i.Sources, snap.Onvif)));
 
         // Anything else the health check found
         if (i.Result != null)

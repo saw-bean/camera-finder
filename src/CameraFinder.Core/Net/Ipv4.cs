@@ -76,6 +76,16 @@ public readonly record struct Subnet(uint Network, int Prefix)
         return Of(ip, prefix);
     }
 
+    /// <summary>Parses "10.0.5.0/24" (or a bare address, as /24); false for anything else.</summary>
+    public static bool TryParse(string? cidr, out Subnet result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(cidr) || cidr.Trim().Split('/')[0].Count(c => c == '.') != 3) return false;
+        try { result = Parse(cidr.Trim()); return true; }
+        catch (FormatException) { return false; }
+        catch (OverflowException) { return false; }
+    }
+
     public uint Mask => Ipv4.MaskFromPrefix(Prefix);
     public IPAddress NetworkAddress => Ipv4.FromUInt(Network);
     public IPAddress MaskAddress => Ipv4.FromUInt(Mask);

@@ -16,6 +16,8 @@ internal sealed class ScanHistoryView : Panel
     {
         _shell = shell;
         Dock = DockStyle.Fill;
+        _scans.EmptyText = "No scans yet. Scan in Device Manager (F5): every scan is kept here, with what it found.";
+        _devices.EmptyText = "Pick a scan above to see what it found.";
         var delete = Ui.Btn("Delete scan");
         var clear = Ui.Btn("Clear history");
         var export = Ui.Btn("Export scan CSV…");

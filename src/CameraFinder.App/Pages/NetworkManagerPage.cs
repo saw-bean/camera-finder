@@ -29,6 +29,7 @@ internal sealed class NetworkManagerPage : Page
     private readonly NetworkDiagnosisView _diagnosis;
 
     public override string Title => "Network";
+    public override string Subtitle => "This laptop's Ethernet connection, isolated mode, and checks of the network.";
     public override string Glyph => ""; // ethernet
 
     public NetworkManagerPage(IShell shell)
