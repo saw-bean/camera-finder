@@ -2,21 +2,20 @@ using CameraFinder.Core.Data;
 
 namespace CameraFinder.App;
 
-/// <summary>Every scan, with what it found: compare a site visit with the last one.</summary>
-internal sealed class HistoryPage : Page
+/// <summary>Every scan, with what it found: compare a site visit with the last one (Activity → Past scans).</summary>
+internal sealed class ScanHistoryView : Panel
 {
+    private const string Title = "Past scans";
     private readonly IShell _shell;
     private readonly FluentListView _scans = Ui.Table(("When", 22), ("Adapter", 18), ("Ranges", 34), ("Devices", 9), ("Cameras", 9), ("Mode", 8));
     private readonly FluentListView _devices = Ui.Table(("IP address", 12), ("Type", 14), ("Manufacturer", 17), ("Name / model", 22), ("MAC", 14), ("Ports", 11), ("Found by", 10));
     private readonly Label _summary = Ui.Text("", secondary: true, maxWidth: 1000);
 
-    public override string Title => "Discovery History";
-    public override string NavTitle => "History";
-    public override string Glyph => ""; // history
 
-    public HistoryPage(IShell shell)
+    public ScanHistoryView(IShell shell)
     {
         _shell = shell;
+        Dock = DockStyle.Fill;
         var delete = Ui.Btn("Delete scan");
         var clear = Ui.Btn("Clear history");
         var export = Ui.Btn("Export scan CSV…");
@@ -36,11 +35,9 @@ internal sealed class HistoryPage : Page
         HandleCreated += (_, _) => { try { split.SplitterDistance = Math.Max(160, split.Height / 3); } catch { } };
     }
 
-    public override void Activated() => Reload();
-
     private ScanRecord? SelectedScan() => _scans.SelectedItems.Count == 1 ? _scans.SelectedItems[0].Tag as ScanRecord : null;
 
-    private void Reload()
+    public void Reload()
     {
         _scans.BeginUpdate();
         _scans.Items.Clear();

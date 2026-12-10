@@ -4,8 +4,9 @@ using CameraFinder.Core.Net;
 namespace CameraFinder.App;
 
 /// <summary>
-/// Network Manager: every adapter with its full configuration, isolated mode (start, stop, the backup and every
-/// change), and addresses typed in by hand (with conflict checks).
+/// Network: the laptop's side. Connection = every adapter with its full configuration, isolated mode (start, stop,
+/// the backup and every change) and addresses typed in by hand (with conflict checks). Diagnosis = the network
+/// diagnosis, ARP, routes, and ping / trace / port checks to any address.
 /// </summary>
 internal sealed class NetworkManagerPage : Page
 {
@@ -23,7 +24,11 @@ internal sealed class NetworkManagerPage : Page
     private readonly FluentButton _remove = Ui.Btn("Remove selected");
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 4000 };
 
-    public override string Title => "Network Manager";
+    private const string TabConnection = "Connection", TabDiagnosis = "Diagnosis";
+    private readonly TabStrip _tabs = new() { Dock = DockStyle.Top };
+    private readonly NetworkDiagnosisView _diagnosis;
+
+    public override string Title => "Network";
     public override string Glyph => ""; // ethernet
 
     public NetworkManagerPage(IShell shell)
@@ -52,15 +57,32 @@ internal sealed class NetworkManagerPage : Page
         var isoCard = Ui.Card("Isolated mode", true, _mode, _state, _backup, Ui.Row(_start, _stop),
             Ui.Row(Ui.Caption("Add an address by hand (e.g. what the device manual asks for):"), _ip, _prefix, _add, _remove), _changes);
 
-        Controls.Add(isoCard);
-        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
-        Controls.Add(adaptersCard);
+        var connection = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 0) };
+        connection.Controls.Add(isoCard);
+        connection.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
+        connection.Controls.Add(adaptersCard);
+        _diagnosis = new NetworkDiagnosisView(shell) { Visible = false };
+        Controls.Add(connection);
+        Controls.Add(_diagnosis);
+        Controls.Add(_tabs);
+        _tabs.Add(TabConnection);
+        _tabs.Add(TabDiagnosis);
+        _tabs.Selected += name =>
+        {
+            connection.Visible = name == TabConnection;
+            _diagnosis.Visible = name == TabDiagnosis;
+            if (name == TabDiagnosis) _diagnosis.Shown();
+        };
+        _tabs.Select(TabConnection);
         _shell.Services.NetworkChanged += () => { if (IsHandleCreated) BeginInvoke(Reload); };
         _timer.Tick += (_, _) => { if (Visible) ReloadAdapters(); };
         VisibleChanged += (_, _) => { if (Visible) _timer.Start(); else _timer.Stop(); };
     }
 
     public override void Activated() { _ = _shell.Services.RefreshNetworkAsync(); Reload(); }
+
+    /// <summary>Opens the Diagnosis tab (from the Sites page or the status bar).</summary>
+    public void ShowDiagnosis() => _tabs.Select(TabDiagnosis);
 
     private void Reload()
     {

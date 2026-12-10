@@ -1,6 +1,6 @@
 # Network troubleshooting
 
-Start with **Device & Network Diagnosis → Diagnose the network**: it checks the points below and says what to do. This page
+Start with **Network → Diagnosis → Diagnose the network**: it checks the points below and says what to do. This page
 explains them in more depth.
 
 ## "Isolated mode: unavailable"
@@ -20,9 +20,9 @@ The *Found by* column says "Not reachable - ..." with the reason:
 | Reason | Fix |
 |---|---|
 | safe mode is on | Turn safe mode off and scan again. |
-| isolated mode is off | Scan again and accept isolated mode, or start it in Network Manager. |
+| isolated mode is off | Scan again and accept isolated mode, or start it in Network → Connection. |
 | more than N ranges were found | Raise *Ranges joined per scan* in Settings. |
-| the laptop could not get an address in this range | Another device may hold every candidate address, or the service failed: see the activity log and Network Manager. |
+| the laptop could not get an address in this range | Another device may hold every candidate address, or the service failed: see Activity and Network → Connection. |
 
 Then right-click → **Reconnect (check again)**.
 
@@ -56,7 +56,7 @@ change the laptop's.
 
 ## Internet stops while plugged into the device network
 
-Diagnostics reports "Internet traffic goes through Ethernet" when the Ethernet adapter has a default gateway that
+The network diagnosis reports "Internet traffic goes through Ethernet" when the Ethernet adapter has a default gateway that
 Windows prefers over Wi-Fi's. This comes from the adapter's own (static) settings, not from Camera Finder, which never
 adds gateways. Remove the gateway from the Ethernet adapter's IPv4 settings (a camera network rarely needs one).
 
@@ -71,16 +71,16 @@ adds gateways. Remove the gateway from the Ethernet adapter's IPv4 settings (a c
 ## The page does not load in the built-in browser
 
 - Certificate bar: the device uses a self-signed certificate; trust it if it is the device you plugged in.
-- "page did not load": run Diagnostics with the device's IP and **Check port** on 80 / 443.
+- "page did not load": on the device's **Health** tab (or Network → Diagnosis with its IP), **Check port** on 80 / 443.
 - Missing WebView2 runtime: install it from Microsoft, or untick *Open device pages in the built-in browser*.
 
 ## After a crash or power loss
 
 Nothing to do: the service undoes isolated mode by itself (immediately when the app disappears, or at the next
-Windows start). The service log records it. To confirm, Network Manager shows no changes and `ipconfig` shows only
+Windows start). The service log records it. To confirm, Network → Connection shows no changes and `ipconfig` shows only
 the adapter's own addresses.
 
 ## Collecting information for support
 
-Diagnostics → **Copy report**, plus `%LOCALAPPDATA%\CameraFinder\logs\app.log` and
+Network → Diagnosis → **Copy report**, plus `%LOCALAPPDATA%\CameraFinder\logs\app.log` and
 `%PROGRAMDATA%\CameraFinder\logs\service.log` (JSON lines: time, level, message).

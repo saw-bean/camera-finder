@@ -198,6 +198,16 @@ internal sealed class TabStrip : Control
     private readonly List<(string Name, Rectangle Box)> _boxes = new();
 
     public event Action<string>? Selected;
+    /// <summary>A small count after a tab's name ("All 24"), or nothing.</summary>
+    private readonly Dictionary<string, string> _badges = new();
+
+    public void SetBadge(string name, string? badge)
+    {
+        if (badge == null) { if (_badges.Remove(name)) Invalidate(); return; }
+        if (_badges.TryGetValue(name, out var old) && old == badge) return;
+        _badges[name] = badge;
+        Invalidate();
+    }
 
     public TabStrip()
     {
@@ -251,10 +261,11 @@ internal sealed class TabStrip : Control
         {
             bool on = name == _selected;
             var font = on ? Theme.BodyStrong : Theme.Body;
-            int w = TextRenderer.MeasureText(name, Theme.BodyStrong).Width + 18;
+            string text = _badges.TryGetValue(name, out var badge) ? $"{name}  {badge}" : name;
+            int w = TextRenderer.MeasureText(text, Theme.BodyStrong).Width + 18;
             var box = new Rectangle(x, 0, w, Height);
             _boxes.Add((name, box));
-            TextRenderer.DrawText(g, name, font, new Rectangle(x, 0, w, Height - 4),
+            TextRenderer.DrawText(g, text, font, new Rectangle(x, 0, w, Height - 4),
                 on ? Theme.Text : name == _hover ? Theme.Text : Theme.TextSecondary,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (on) using (var accent = new SolidBrush(Theme.Accent)) g.FillRectangle(accent, x + 8, Height - 3, w - 16, 3);

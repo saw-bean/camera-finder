@@ -425,6 +425,18 @@ public sealed class ScanEngine
     }
 
     /// <summary>
+    /// A device typed in by hand (Add by IP): listed straight away, then checked like any other. Adding an address
+    /// that is already listed returns that device.
+    /// </summary>
+    public Device AddManual(IPAddress ip)
+    {
+        var d = _devices.GetOrAdd(ip, i => new Device(i));
+        lock (d) { d.Sources |= DiscoverySource.Manual; d.LastSeen = DateTime.Now; }
+        DeviceChanged?.Invoke(d);
+        return d;
+    }
+
+    /// <summary>
     /// A device that Camera Finder moved to another address (ONVIF): it leaves the old address and appears at the new
     /// one with what was known about it (maker, model, type), so it can be checked there.
     /// </summary>

@@ -22,7 +22,8 @@ internal interface IShell
     void ShowPage(Page page);
     Page DiscoveryPage { get; }
     Page NetworkPage { get; }
-    Page DiagnosticsPage { get; }
+    /// <summary>Devices whose status is a problem or needs attention (Status column).</summary>
+    int ProblemCount { get; }
     void Log(string message);
     /// <summary>Opens a device page: in the built-in browser or the default browser (Settings).</summary>
     void OpenWeb(string url, Device? device = null, bool external = false);
@@ -31,19 +32,13 @@ internal interface IShell
     void Select(Device device);
     /// <summary>Edit (and save) the inventory profile of a device.</summary>
     void EditProfile(Device device);
-    /// <summary>Runs one of the device tools (Diagnosis page, browser bar).</summary>
+    /// <summary>Runs one of the device tools (browser bar).</summary>
     Task RunDeviceToolAsync(Device device, DeviceTool tool);
-    /// <summary>Several cameras at once: new addresses, or clocks.</summary>
-    Task BatchCamerasAsync(bool clocks);
     /// <summary>Opens a device page in compatibility mode (Internet Explorer engine, for old camera plugins).</summary>
     void OpenCompatibility(string url);
-    /// <summary>Selects a device in Device Discovery without leaving the current page (its checks start).</summary>
-    void SelectQuietly(Device device);
-    /// <summary>The selected device's live measurements and full diagnosis (shown on the Diagnosis page).</summary>
-    Control DeviceMeasurements { get; }
 }
 
-/// <summary>What the Diagnosis page (and the browser) can do to a device.</summary>
+/// <summary>What the browser (and other pages) can do to a device.</summary>
 internal enum DeviceTool
 {
     Overview, LiveView, Channels, Technical, Details, Ping, Trace, RtspInfo, WebPage, Compatibility,
@@ -51,9 +46,9 @@ internal enum DeviceTool
 }
 
 /// <summary>
-/// Main window: a sidebar with the pages (Dashboard, Device Discovery, Inventory, Network Manager, Browser,
-/// Diagnostics, History, Settings). Device Discovery is the scan screen: pick adapter, Scan, see the device list and
-/// the selected device's panel.
+/// Main window: a sidebar with six areas - Sites, Device Manager, Network, Web pages, Activity, Settings. Device
+/// Manager is the scan screen: pick the adapter, Scan, filter and search the device list, work on several devices at
+/// once; clicking a device opens its page (Overview, Live view, Configure, Health, Logs) in place of the list.
 /// </summary>
 internal sealed class MainForm : Form, IShell
 {
@@ -69,12 +64,28 @@ internal sealed class MainForm : Form, IShell
     private readonly FluentButton _stop = Btn("Stop", minWidth: 70, enabled: false);
     private readonly Label _isolation = new() { AutoSize = true, Margin = new Padding(14, 9, 3, 0), Tag = "secondary" };
 
-    private readonly FluentListView _list = new() { MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
+    private readonly FluentListView _list = new() { MultiSelect = true, Dock = DockStyle.Fill, HideSelection = false };
+    private readonly FluentButton _addIp = Btn("Add by IP…", minWidth: 100);
+
+    // Device Manager: filters, search, the bar for several selected devices, the empty state, the latest log line.
+    private const string FilterAll = "All", FilterCameras = "Cameras", FilterRecorders = "Recorders", FilterNetwork = "Network gear", FilterProblems = "Problems";
+    private readonly TabStrip _filters = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
+    private readonly TextBox _search = new() { Width = 240, PlaceholderText = "Search: IP, name, MAC, maker  (Ctrl+F)", Margin = new Padding(3, 6, 0, 3), Anchor = AnchorStyles.Right };
+    private readonly FlowLayoutPanel _selBar = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false, Padding = new Padding(10, 4, 10, 4) };
+    private readonly Label _selCount = new() { AutoSize = true, Margin = new Padding(0, 9, 12, 0) };
+    private readonly Label _empty = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Tag = "secondary",
+        Text = "No devices yet.\n\nPlug the laptop into the device or its switch, pick the Ethernet adapter above and press Scan (F5).\nKnow its address? Use Add by IP." };
+    private readonly LinkLabel _latest = new() { AutoSize = true, AutoEllipsis = true, Margin = new Padding(0, 9, 12, 0) };
+    private readonly FluentButton _saved = Btn("Saved devices…");
+    private readonly ContextMenuStrip _exportMenu = new();
+    private readonly ContextMenuStrip _multiMenu = new();
+    private readonly Label _crumb = new() { AutoSize = true, Margin = new Padding(12, 9, 0, 0), Tag = "secondary" };
+    private readonly List<string> _logLines = new();
     private readonly ContextMenuStrip _menu = new();
 
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private readonly DevicePanel _panel = new();
-    private readonly FluentButton _export = Btn("Export CSV…");
+    private readonly FluentButton _export = Btn("Export ▾");
     private readonly FluentButton _removeIps = Btn("Restore network");
     private readonly ToolStripStatusLabel _npcap = new() { Margin = new Padding(12, 3, 0, 2) };
     private readonly ToolStripStatusLabel _netState = new() { Margin = new Padding(12, 3, 0, 2) };
@@ -107,12 +118,10 @@ internal sealed class MainForm : Form, IShell
     private readonly NavBar _nav = new();
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Padding = new Padding(14, 12, 14, 0) };
     private readonly DiscoveryHostPage _discovery = new();
-    private readonly DashboardPage _dashboard;
-    private readonly InventoryPage _inventory;
+    private readonly SitesPage _sites;
     private readonly NetworkManagerPage _networkPage;
     private readonly BrowserPage _browser;
-    private readonly DiagnosticsPage _diagnostics;
-    private readonly HistoryPage _history;
+    private readonly ActivityPage _activity;
     private readonly SettingsPage _settings;
 
     /// <summary>Set by --screenshot: run the demo and save screenshots there, then exit.</summary>
@@ -132,16 +141,16 @@ internal sealed class MainForm : Form, IShell
         using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("CameraFinder.App.app.ico"))
             if (ico != null) Icon = new Icon(ico);
 
-        _dashboard = new DashboardPage(this);
-        _inventory = new InventoryPage(this);
+        _sites = new SitesPage(this);
         _networkPage = new NetworkManagerPage(this);
         _browser = new BrowserPage(this);
-        _diagnostics = new DiagnosticsPage(this);
-        _history = new HistoryPage(this);
+        _activity = new ActivityPage(this, _log);
         _settings = new SettingsPage(this);
 
         BuildLayout();
         Wire();
+        KeyPreview = true;
+        KeyDown += OnShortcut;
 
         Shown += async (_, _) =>
         {
@@ -168,22 +177,20 @@ internal sealed class MainForm : Form, IShell
     public DateTime? LastScan { get; private set; }
     Page IShell.DiscoveryPage => _discovery;
     Page IShell.NetworkPage => _networkPage;
-    Page IShell.DiagnosticsPage => _diagnostics;
+    public int ProblemCount => _rows.Values.Count(IsProblem);
     void IShell.Log(string message) => AppendLog(message);
     Task IShell.ScanAsync() { ShowPage(_discovery); if (_scan.Enabled) { _scanUi = ScanAsync(); return _scanUi; } return Task.CompletedTask; }
-    void IShell.Select(Device device) { ShowPage(_discovery); SelectRow(device); }
-    void IShell.SelectQuietly(Device device) => SelectRow(device);
-    Control IShell.DeviceMeasurements => _panel.DeviceMeasurements;
+    void IShell.Select(Device device) { ShowPage(_discovery); ShowDeviceView(device); }
 
     async Task IShell.RunDeviceToolAsync(Device d, DeviceTool tool)
     {
-        void Show(string tab) { ShowPage(_discovery); SelectRow(d); _panel.ShowTab(tab); }
+        void Show(string tab) { ShowPage(_discovery); ShowDeviceView(d); _panel.ShowTab(tab); }
         switch (tool)
         {
             case DeviceTool.Overview: Show("Overview"); break;
             case DeviceTool.LiveView: Show("Live view"); break;
             case DeviceTool.Channels: Show("Channels"); break;
-            case DeviceTool.Technical: SelectRow(d); ShowPage(_diagnostics); _diagnostics.ShowDevice(d); break;
+            case DeviceTool.Technical: Show("Health"); break;
             case DeviceTool.Details: new DeviceDetailsWindow(d, _profiles.GetValueOrDefault(ProfileKey(d)), this).Show(this); break;
             case DeviceTool.Ping: SelectRow(d); await PingSelectedAsync(); break;
             case DeviceTool.Trace: SelectRow(d); await TraceSelectedAsync(); break;
@@ -205,8 +212,6 @@ internal sealed class MainForm : Form, IShell
             }
         }
     }
-
-    Task IShell.BatchCamerasAsync(bool clocks) => BatchCamerasAsync(clocks);
 
     void IShell.OpenCompatibility(string url)
     {
@@ -255,21 +260,22 @@ internal sealed class MainForm : Form, IShell
 
     private void BuildLayout()
     {
-        // Card 1 - scan controls. Row 1: adapter (stretches), refresh, Scan, Stop.
-        var row1 = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
+        // Page title, then the scan card. Row 1: adapter (stretches), refresh, Add by IP, Scan, Stop.
+        var title = new Label { Text = "Device Manager", AutoSize = true, Dock = DockStyle.Top, Font = new Font(Theme.Subtitle.FontFamily, 16F, FontStyle.Bold), Padding = new Padding(0, 0, 0, 8) };
+        var row1 = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty };
         row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < 4; i++) row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row1.Controls.Add(Caption("Adapter"), 0, 0);
         row1.Controls.Add(_adapters, 1, 0);
         _refresh.MinimumSize = new Size(36, 32);
-        if (Theme.Icons != null) { _refresh.Font = Theme.Icons; _refresh.Text = ""; } // Refresh icon
+        if (Theme.Icons != null) { _refresh.Font = Theme.Icons; _refresh.Text = "\uE72C"; } // Refresh icon
         row1.Controls.Add(_refresh, 2, 0);
-        _scan.Margin = new Padding(14, 3, 3, 3);
-        row1.Controls.Add(_scan, 3, 0);
-        row1.Controls.Add(_stop, 4, 0);
+        _addIp.Margin = new Padding(14, 3, 3, 3);
+        row1.Controls.Add(_addIp, 3, 0);
+        _scan.Margin = new Padding(6, 3, 3, 3);
+        row1.Controls.Add(_scan, 4, 0);
+        row1.Controls.Add(_stop, 5, 0);
 
         // Row 2: options. Wraps onto another line rather than hiding anything if the window is narrow.
         var row2 = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
@@ -289,8 +295,35 @@ internal sealed class MainForm : Form, IShell
         tips.SetToolTip(_demo, "Scans a simulated site with devices in several IP ranges. Sends nothing and changes nothing - for training.");
         tips.SetToolTip(_removeIps, "End isolated mode: remove every address and route Camera Finder added and put the Ethernet adapter back as it was.");
         tips.SetToolTip(_refresh, "Reload the list of network adapters.");
+        tips.SetToolTip(_addIp, "Add a device by its address, when you know it but the scan does not list it (another VLAN, behind a router).");
+        tips.SetToolTip(_saved, "Every device you gave a name or notes, with export and import.");
 
-        // Card 2 - device list, with a title and live count.
+        // Filters and search: one row above the list.
+        foreach (var f in new[] { FilterAll, FilterCameras, FilterRecorders, FilterNetwork, FilterProblems }) _filters.Add(f);
+        var filterRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 8, 0, 0) };
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        filterRow.Controls.Add(_filters, 0, 0);
+        filterRow.Controls.Add(_search, 1, 0);
+
+        // Several devices selected (Ctrl-click / Shift-click): what can be done to all of them.
+        FluentButton SelBtn(string text, Func<Task> run)
+        {
+            var b = Btn(text);
+            b.Click += async (_, _) => { try { await run(); } catch (Exception ex) { AppendLog($"{text}: {ex.Message}"); } };
+            return b;
+        }
+        _selBar.Controls.AddRange(new Control[]
+        {
+            _selCount,
+            SelBtn("Change IP…", () => BatchCamerasAsync(clocks: false, SelectedDevices())),
+            SelBtn("Sync time", () => BatchCamerasAsync(clocks: true, SelectedDevices())),
+            SelBtn("Restart…", () => RestartSeveralAsync(SelectedDevices())),
+            SelBtn("Export…", () => { Export(SelectedDevices()); return Task.CompletedTask; }),
+            SelBtn("Clear selection", () => { _list.SelectedItems.Clear(); return Task.CompletedTask; }),
+        });
+
+        // The device list (or, before the first scan, what to do).
         foreach (var (name, _) in ColumnShares) _list.Columns.Add(name, 100);
         _list.ClientSizeChanged += (_, _) => FitColumns();
         _list.HighlightColumn = 2; // the type in accent colour
@@ -299,57 +332,49 @@ internal sealed class MainForm : Form, IShell
         _devicesTitle.Font = Theme.Subtitle;
         var titleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Dock = DockStyle.Fill };
         titleRow.Controls.AddRange(new Control[] { _devicesTitle, _devicesCount });
+        var listHost = new Panel { Dock = DockStyle.Fill };
+        listHost.Controls.Add(_list);
+        listHost.Controls.Add(_empty);
+        _list.Visible = false;
         var devicesCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 2 };
         devicesCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         devicesCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         devicesCard.Controls.Add(titleRow, 0, 0);
-        devicesCard.Controls.Add(_list, 0, 1);
+        devicesCard.Controls.Add(listHost, 0, 1);
 
-        // Card 3 - activity log.
-        var logTitle = new Label { Text = "Activity", AutoSize = true, Font = Theme.Subtitle, Margin = new Padding(0, 0, 0, 6) };
-        var logCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 2 };
-        logCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        logCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        logCard.Controls.Add(logTitle, 0, 0);
-        logCard.Controls.Add(_log, 0, 1);
-
-        // Card 4 - the selected device: filled in automatically (health, live bandwidth, video, web page).
+        // A device's own page: Back and where you are, then the device (filled in automatically).
         var deviceCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(2) };
         deviceCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         deviceCard.Controls.Add(_panel, 0, 0);
-        // The list fills the page; clicking a device opens it full-page in its place, with Back to the list.
-        var back = Ui.Btn("← All devices", minWidth: 120);
+        var back = Ui.Btn("← Back", minWidth: 90);
         back.Click += (_, _) => ShowList();
-        var backBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 8, 10, 0) };
-        backBar.Controls.Add(back);
-        deviceCard.Dock = DockStyle.Fill;
+        var backBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 8) };
+        backBar.Controls.AddRange(new Control[] { back, _crumb });
         _deviceView.Controls.Add(deviceCard);
         _deviceView.Controls.Add(backBar);
         _deviceView.Visible = false;
-        var listAndDevice = new Panel { Dock = DockStyle.Fill };
-        listAndDevice.Controls.Add(devicesCard);
-        listAndDevice.Controls.Add(_deviceView);
-        _devicesCard = devicesCard;
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 10 };
-        split.Panel1.Controls.Add(listAndDevice);
-        split.Panel2.Controls.Add(logCard);
-        var gap = new Panel { Dock = DockStyle.Top, Height = 10 };
-
-        // Command bar: list/laptop actions (device actions are in the device panel and the list's right-click menu).
+        // The list's page: docking is applied from the last control added to the first.
         var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 8, 0, 4) };
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _latest.Dock = DockStyle.Fill;
+        _latest.AutoSize = false;
+        _latest.Height = 24;
         var listButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
-        listButtons.Controls.AddRange(new Control[] { _export, _removeIps });
-        bottom.Controls.Add(new Panel { Height = 1, Dock = DockStyle.Fill }, 0, 0);
+        listButtons.Controls.AddRange(new Control[] { _saved, _export, _removeIps });
+        bottom.Controls.Add(_latest, 0, 0);
         bottom.Controls.Add(listButtons, 1, 0);
+        _listView.Controls.Add(devicesCard);
+        _listView.Controls.Add(_selBar);
+        _listView.Controls.Add(filterRow);
+        _listView.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
+        _listView.Controls.Add(header);
+        _listView.Controls.Add(title);
+        _listView.Controls.Add(bottom);
 
-        // The discovery page: docking is applied from the last control added to the first.
-        _discovery.Controls.Add(split);
-        _discovery.Controls.Add(bottom);
-        _discovery.Controls.Add(gap);
-        _discovery.Controls.Add(header);
+        _discovery.Controls.Add(_listView);
+        _discovery.Controls.Add(_deviceView);
 
         var statusStrip = new StatusStrip { ShowItemToolTips = true, Padding = new Padding(0, 2, 0, 2) };
         statusStrip.Items.Add(_status);
@@ -359,17 +384,15 @@ internal sealed class MainForm : Form, IShell
         statusStrip.Items.Add(_progress);
         _progress.Visible = false;
 
-        // Sidebar: the device work first, then the laptop and the app.
-        foreach (var (p, group) in new (Page, string?)[]
+        // Sidebar: the six areas, Settings at the bottom.
+        foreach (var (p, bottomOfBar) in new (Page, bool)[]
         {
-            (_dashboard, null),
-            (_discovery, "Devices"), (_browser, null), (_diagnostics, null), (_inventory, null), (_history, null),
-            (_networkPage, "This laptop & app"), (_settings, null),
+            (_sites, false), (_discovery, false), (_networkPage, false), (_browser, false), (_activity, false), (_settings, true),
         })
         {
             p.Visible = false;
             _host.Controls.Add(p);
-            _nav.Add(p, group);
+            _nav.Add(p, bottom: bottomOfBar);
         }
         _nav.Selected += OnPageSelected;
 
@@ -378,16 +401,37 @@ internal sealed class MainForm : Form, IShell
         Controls.Add(statusStrip);
 
         BuildMenu();
+        BuildExportMenu();
         Theme.Apply(this);
         _panel.ApplyTheme();
+        _empty.ForeColor = Theme.TextSecondary;
+        _crumb.ForeColor = Theme.TextSecondary;
         Resize += (_, _) => _nav.Compact = ClientSize.Width < 1280;
         Load += (_, _) =>
         {
             _nav.Compact = ClientSize.Width < 1280;
             _nav.Select(_discovery);
-            split.SplitterDistance = (int)(split.Height * 0.78);
             FitColumns();
+            UpdateFilterCounts();
         };
+    }
+
+    /// <summary>Export ▾: the list as it is shown, or only the selected devices.</summary>
+    private void BuildExportMenu()
+    {
+        _exportMenu.Items.Add("Devices in the list (CSV)…", null, (_, _) => Export(ShownDevices()));
+        _exportMenu.Items.Add("Selected devices (CSV)…", null, (_, _) => Export(SelectedDevices()));
+        _exportMenu.Items.Add("Every device found (CSV)…", null, (_, _) => Export(_engine?.Devices.ToList() ?? new List<Device>()));
+        _exportMenu.Opening += (_, _) => _exportMenu.Items[1].Enabled = SelectedDevices().Count > 0;
+        _export.Click += (_, _) => _exportMenu.Show(_export, new Point(0, _export.Height));
+
+        // Right-click with several devices selected.
+        _multiMenu.Items.Add("Change IP addresses…", null, async (_, _) => await BatchCamerasAsync(clocks: false, SelectedDevices()));
+        _multiMenu.Items.Add("Sync time", null, async (_, _) => await BatchCamerasAsync(clocks: true, SelectedDevices()));
+        _multiMenu.Items.Add("Restart…", null, async (_, _) => await RestartSeveralAsync(SelectedDevices()));
+        _multiMenu.Items.Add(new ToolStripSeparator());
+        _multiMenu.Items.Add("Export…", null, (_, _) => Export(SelectedDevices()));
+        _multiMenu.Items.Add("Copy IP addresses", null, (_, _) => Ui.Copy(string.Join(Environment.NewLine, SelectedDevices().Select(d => d.Ip))));
     }
 
     /// <summary>Right-click on a device: every action for it in one place.</summary>
@@ -407,9 +451,6 @@ internal sealed class MainForm : Form, IShell
             new ToolStripMenuItem("Change IP address…", null, (_, _) => _panel.ChangeAddress()),
             new ToolStripMenuItem("Set the clock…", null, (_, _) => _panel.SetClock()),
             new ToolStripMenuItem("Restart…", null, (_, _) => _panel.Restart()),
-            new ToolStripSeparator(),
-            new ToolStripMenuItem("IPs of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: false)),
-            new ToolStripMenuItem("Clocks of several cameras…", null, async (_, _) => await BatchCamerasAsync(clocks: true)),
         });
         var copy = new ToolStripMenuItem("Copy");
         copy.DropDownItems.AddRange(new ToolStripItem[]
@@ -423,7 +464,7 @@ internal sealed class MainForm : Form, IShell
             Item("Open web page (HTTPS)", d => OpenSelectedAsync(https: true), d => d.OpenPorts.Contains(443) || d.OpenPorts.Contains(8443)),
             Item("Open in my browser", d => OpenSelectedAsync(external: true)),
             new ToolStripSeparator(),
-            Item("Diagnose this device…", d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); return Task.CompletedTask; }),
+            Item("Health checks", d => { ShowDeviceView(d); _panel.ShowTab("Health"); return Task.CompletedTask; }),
             Item("Check again", ReconnectAsync),
             camera,
             new ToolStripSeparator(),
@@ -438,6 +479,13 @@ internal sealed class MainForm : Form, IShell
         _menu.Items.Insert(1, copyMac);
         _menu.Opening += (_, e) =>
         {
+            if (_list.SelectedItems.Count > 1)
+            {
+                // Several devices: the actions for all of them instead.
+                e.Cancel = true;
+                BeginInvoke(() => _multiMenu.Show(Cursor.Position));
+                return;
+            }
             var w = SelectedWaiting();
             var d = Selected();
             if (d == null && w == null) { e.Cancel = true; return; }
@@ -454,9 +502,89 @@ internal sealed class MainForm : Form, IShell
 
     private void UpdateDeviceCount()
     {
-        int n = _list.Items.Count;
-        int cams = _list.Items.Cast<ListViewItem>().Count(i => i.Tag is Device { Kind: DeviceKind.Camera });
-        _devicesCount.Text = n == 0 ? "" : $"{n} found · {cams} camera{(cams == 1 ? "" : "s")}";
+        int n = _rows.Count;
+        int shown = _list.Items.Count;
+        _devicesCount.Text = n == 0 ? "" : shown == n ? $"{n} found" : $"{shown} of {n} shown";
+        bool any = n > 0;
+        if (_list.Visible != any) { _list.Visible = any; _empty.Visible = !any; }
+        UpdateFilterCounts();
+    }
+
+    // ------------------------------------------------------------------ filters and search
+
+    private static bool IsNetworkGear(Device d) => d.Category is DeviceCategory.Switch or DeviceCategory.Router or DeviceCategory.AccessPoint;
+
+    /// <summary>A device with a problem or something that needs attention (red or amber Status), or one asking for an address.</summary>
+    private bool IsProblem(ListViewItem item) => item.Tag switch
+    {
+        DhcpClient => true,
+        Device d => d.ConflictingMacs.Count > 0 || _plain.TryGetValue(d, out var s) && s.Level is StatusLevel.Problem or StatusLevel.Attention,
+        _ => false,
+    };
+
+    private bool InFilter(ListViewItem item, string filter) => filter switch
+    {
+        FilterCameras => item.Tag is Device { Kind: DeviceKind.Camera } c && c.Category != DeviceCategory.Recorder,
+        FilterRecorders => item.Tag is Device { Category: DeviceCategory.Recorder },
+        FilterNetwork => item.Tag is Device n && IsNetworkGear(n),
+        FilterProblems => IsProblem(item),
+        _ => true,
+    };
+
+    /// <summary>Does the row match the search box (any of its cells, so IP, name, type, maker, MAC)?</summary>
+    private bool MatchesSearch(ListViewItem item)
+    {
+        string q = _search.Text.Trim();
+        if (q.Length == 0) return true;
+        foreach (ListViewItem.ListViewSubItem cell in item.SubItems)
+            if (cell.Text.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        return item.Tag is Device d && (d.Mac?.Replace(":", "").Contains(q.Replace(":", "").Replace("-", ""), StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    private bool Shows(ListViewItem item) => InFilter(item, _filters.Current ?? FilterAll) && MatchesSearch(item);
+
+    /// <summary>Puts a row in the list or takes it out, after its contents changed.</summary>
+    private void Place(ListViewItem item)
+    {
+        bool show = Shows(item);
+        if (show && item.ListView == null) _list.Items.Add(item);
+        else if (!show && item.ListView != null) _list.Items.Remove(item);
+    }
+
+    /// <summary>Shows the rows that match the filter and the search (the filter or the search changed).</summary>
+    private void ApplyFilter()
+    {
+        var keep = _list.SelectedItems.Cast<ListViewItem>().ToList();
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        foreach (var item in _rows.Values) if (Shows(item)) _list.Items.Add(item);
+        foreach (var item in keep) if (item.ListView != null) item.Selected = true;
+        _list.EndUpdate();
+        UpdateDeviceCount();
+        UpdateSelectionBar();
+    }
+
+    private void UpdateFilterCounts()
+    {
+        foreach (var f in new[] { FilterAll, FilterCameras, FilterRecorders, FilterNetwork, FilterProblems })
+        {
+            int n = _rows.Values.Count(i => InFilter(i, f));
+            _filters.SetBadge(f, _rows.Count == 0 ? null : n.ToString());
+        }
+    }
+
+    // ------------------------------------------------------------------ several devices selected
+
+    private List<Device> SelectedDevices() => _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<Device>().ToList();
+
+    private List<Device> ShownDevices() => _list.Items.Cast<ListViewItem>().Select(i => i.Tag).OfType<Device>().ToList();
+
+    private void UpdateSelectionBar()
+    {
+        int n = _list.SelectedItems.Count;
+        _selCount.Text = $"{n} selected";
+        bool show = n > 1;
+        if (_selBar.Visible != show) _selBar.Visible = show;
     }
 
     private void FitColumns()
@@ -479,26 +607,39 @@ internal sealed class MainForm : Form, IShell
         _scan.Click += async (_, _) => { _scanUi = ScanAsync(); await _scanUi; };
         _stop.Click += (_, _) => _cts?.Cancel();
         _find.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _scan.Enabled) { e.SuppressKeyPress = true; _scan.PerformClick(); } };
-        _list.SelectedIndexChanged += (_, _) => UpdateButtons();
-        // Click a device: open it full-page. A device with no IP: give it one.
+        _list.SelectedIndexChanged += (_, _) => { UpdateButtons(); UpdateSelectionBar(); };
+        // Click a device: open it full-page. A device with no IP: give it one. Ctrl-click / Shift-click picks several.
         _list.MouseClick += async (_, e) =>
         {
-            if (e.Button != MouseButtons.Left || _list.GetItemAt(e.X, e.Y) is not { } it) return;
+            if (e.Button != MouseButtons.Left || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0 || _list.GetItemAt(e.X, e.Y) is not { } it) return;
             if (it.Tag is Device d) ShowDeviceView(d);
             else if (it.Tag is DhcpClient { LeasedIp: null } c) await GiveAddressAsync(c);
         };
-        _list.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && Selected() is { } d) { e.SuppressKeyPress = true; ShowDeviceView(d); } };
+        _list.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && Selected() is { } d) { e.SuppressKeyPress = true; ShowDeviceView(d); }
+            if (e.KeyCode == Keys.A && e.Control) { e.SuppressKeyPress = true; _list.BeginUpdate(); foreach (ListViewItem i in _list.Items) i.Selected = true; _list.EndUpdate(); }
+        };
+        _filters.Selected += _ => ApplyFilter();
+        _search.TextChanged += (_, _) => ApplyFilter();
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; _search.Text = ""; _list.Focus(); }
+            if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (_list.Items.Count > 0) { _list.Focus(); if (_list.SelectedItems.Count == 0) _list.Items[0].Selected = true; } }
+        };
+        _addIp.Click += async (_, _) => await AddByIpAsync();
+        _saved.Click += (_, _) => InventoryPage.ShowWindow(this, this);
+        _latest.LinkClicked += (_, _) => ShowPage(_activity);
+        _panel.LogFor = d => string.Join(Environment.NewLine, _logLines.Where(l => DevicePanel.LogMentions(l, d)));
         _list.ShowItemToolTips = true;
         _list.ColumnClick += (_, e) => Sort(e.Column);
         _panel.OpenWebPage += async _ => await OpenSelectedAsync();
         _panel.PingRequested += async (_, _) => await PingSelectedAsync();
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
-        _panel.DiagnoseRequested += d => { ShowPage(_diagnostics); _diagnostics.ShowDevice(d); };
         _panel.StatusChanged += ReportStatus;
         _panel.CompatibilityRequested += d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/");
         _sweeper = new StatusSweeper(() => _panel.Tools, ReportStatus);
-        _export.Click += (_, _) => Export();
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
         _npcap.Click += (_, _) => { if (_npcap.IsLink) OpenWeb(PassiveListener.NpcapDownloadUrl, external: true); };
         _netState.Click += (_, _) => ShowPage(_networkPage);
@@ -512,7 +653,7 @@ internal sealed class MainForm : Form, IShell
         var st = _svc.NetworkStatus;
         _netState.IsLink = true;
         if (_svc.Mode == NetworkMode.None) { _netState.Text = "Isolated mode: unavailable"; _netState.ToolTipText = _svc.NetworkNote; }
-        else if (st.Active) { _netState.Text = $"Isolated mode: ON ({st.AdapterName}, {st.Addresses.Count} address(es))"; _netState.ToolTipText = "Click to see the changes in Network Manager."; }
+        else if (st.Active) { _netState.Text = $"Isolated mode: ON ({st.AdapterName}, {st.Addresses.Count} address(es))"; _netState.ToolTipText = "Click to see the changes in Network."; }
         else { _netState.Text = "Isolated mode: off"; _netState.ToolTipText = "Starts automatically when you scan an Ethernet adapter (not in safe mode)."; }
         _isolation.Text = st.Active ? $"Isolated mode on {st.AdapterName}" : "";
         _isolation.ForeColor = Theme.Accent;
@@ -667,12 +808,14 @@ internal sealed class MainForm : Form, IShell
         };
     }
 
-    private async Task ScanAsync()
+    /// <summary>
+    /// Gets ready to reach devices: the real network on the chosen adapter (isolated mode, asking the first time) or
+    /// the demo site. Used by Scan and by Add by IP before the first scan. Null when no adapter is picked.
+    /// </summary>
+    private async Task<(Adapter Adapter, ScanOptions Options)?> SetUpSessionAsync(bool demo)
     {
-        bool demo = _demo.Checked && _demo.Visible;
         Adapter adapter;
         ScanOptions options;
-        var started = DateTime.Now;
         if (demo)
         {
             _demoSite = new DemoSite();
@@ -685,7 +828,7 @@ internal sealed class MainForm : Form, IShell
         }
         else
         {
-            if (_adapters.SelectedItem is not Adapter picked) { AppendLog("Pick an adapter first."); return; }
+            if (_adapters.SelectedItem is not Adapter picked) { AppendLog("Pick an adapter first."); return null; }
             // Refresh the adapter: its addresses may have changed since the list was loaded.
             adapter = Adapter.List().FirstOrDefault(a => a.Id == picked.Id) ?? picked;
             if (!adapter.IsWired && Adapter.List().FirstOrDefault(a => a.IsWired) is { } wired)
@@ -711,18 +854,28 @@ internal sealed class MainForm : Form, IShell
         _scanAdapter = adapter;
         _profiles = LoadProfiles();
 
+        return (adapter, options);
+    }
+
+    private async Task ScanAsync()
+    {
+        bool demo = _demo.Checked && _demo.Visible;
+        var started = DateTime.Now;
+        if (await SetUpSessionAsync(demo) is not { } setup) return;
+        var (adapter, options) = setup;
+
         _sweeper?.Stop();
         _plain.Clear();
         _logged.Clear();
         ShowList();
         _panel.Tools = CreateDeviceTools();
         _list.Items.Clear();
-        UpdateDeviceCount();
         _rows.Clear();
+        UpdateDeviceCount();
         SetScanning(true);
         _cts = new CancellationTokenSource();
 
-        _engine.Log += AppendLog;
+        _engine!.Log += AppendLog; // set by SetUpSessionAsync
         var engine = _engine;
         string? wanted = string.IsNullOrWhiteSpace(_find.Text) ? null : _find.Text.Trim();
         _foundTarget = null;
@@ -830,7 +983,6 @@ internal sealed class MainForm : Form, IShell
             item = new ListViewItem(key) { Tag = d };
             for (int i = 1; i < _list.Columns.Count; i++) item.SubItems.Add("");
             _rows[key] = item;
-            _list.Items.Add(item);
         }
         var profile = _profiles.GetValueOrDefault(ProfileKey(d));
         item.SubItems[ColName].Text = profile?.FriendlyName is { Length: > 0 } fn ? $"★ {fn}" : d.Description;
@@ -850,6 +1002,7 @@ internal sealed class MainForm : Form, IShell
         }
         else SetStatus(status, StatusLevel.Checking, _stop.Enabled ? "… Found, checks when the scan ends" : "… Checking", null);
         item.ForeColor = d.ConflictingMacs.Count > 0 ? Theme.Bad : d.UnreachableReason != null ? Theme.TextSecondary : d.Kind == DeviceKind.Camera ? Theme.CameraText : Theme.Text;
+        Place(item);
         UpdateDeviceCount();
         UpdateButtons();
     }
@@ -880,7 +1033,9 @@ internal sealed class MainForm : Form, IShell
         {
             SetStatus(item.SubItems[ColStatus], s.Level, PlainStatus.Short(s), s.Headline + (s.Advice != null ? "\n→ " + s.Advice : ""));
             item.ToolTipText = s.Headline + (s.Advice != null ? "\n→ " + s.Advice : "");
-            _list.Invalidate(item.Bounds);
+            if (item.ListView != null) _list.Invalidate(item.Bounds);
+            Place(item);
+            UpdateDeviceCount();
         }
         // Worth a line in the activity log when something is wrong (once per device and message).
         if (s.Level is StatusLevel.Problem or StatusLevel.Attention && _logged.Add($"{d.Ip}|{s.Headline}"))
@@ -901,22 +1056,109 @@ internal sealed class MainForm : Form, IShell
     // ------------------------------------------------------------------ list ↔ full-page device view
 
     private readonly Panel _deviceView = new() { Dock = DockStyle.Fill };
-    private Control? _devicesCard;
+    private readonly Panel _listView = new() { Dock = DockStyle.Fill };
 
     private void ShowDeviceView(Device d)
     {
+        // The device's row may be hidden by the filter or the search: show everything again so it can be selected.
+        if (_rows.TryGetValue(d.Ip.ToString(), out var row) && row.ListView == null)
+        {
+            _search.Text = "";
+            _filters.Select(FilterAll);
+        }
         if (!ReferenceEquals(Selected(), d)) SelectRow(d);
-        if (_devicesCard != null) _devicesCard.Visible = false;
+        string name = _profiles.GetValueOrDefault(ProfileKey(d))?.FriendlyName is { Length: > 0 } fn ? fn
+            : string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description;
+        _crumb.Text = $"Device Manager  ›  {name}";
+        _listView.Visible = false;
         _deviceView.Visible = true;
         _deviceView.BringToFront();
     }
 
+    private bool DeviceViewShown => _deviceView.Visible;
+
     private void ShowList()
     {
         _deviceView.Visible = false;
-        if (_devicesCard != null) _devicesCard.Visible = true;
+        _listView.Visible = true;
         _list.Focus();
         if (_list.SelectedItems.Count == 1) _list.SelectedItems[0].EnsureVisible();
+    }
+
+    // ------------------------------------------------------------------ keyboard
+
+    private void OnShortcut(object? sender, KeyEventArgs e)
+    {
+        bool typing = ActiveControl is TextBoxBase or ComboBox || FindFocused(this) is TextBoxBase or ComboBox or NumericUpDown;
+        if (e.KeyCode == Keys.F1) { e.Handled = true; TipsWindow.ShowFor(this); }
+        else if (e.KeyCode == Keys.F5)
+        {
+            e.Handled = true;
+            ShowPage(_discovery);
+            ShowList();
+            if (_scan.Enabled) { _scanUi = ScanAsync(); }
+        }
+        else if (e.KeyCode == Keys.F && e.Control)
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            ShowPage(_discovery);
+            ShowList();
+            _search.Focus();
+            _search.SelectAll();
+        }
+        else if ((e.KeyCode == Keys.Back && !typing || e.KeyCode == Keys.Escape) && _nav.Current == _discovery && DeviceViewShown)
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            ShowList();
+        }
+    }
+
+    private static Control? FindFocused(Control root)
+    {
+        var c = root;
+        while (c is ContainerControl cc && cc.ActiveControl != null) c = cc.ActiveControl;
+        return c;
+    }
+
+    // ------------------------------------------------------------------ Add by IP
+
+    /// <summary>
+    /// Add by IP: a device the scan does not list (another VLAN, behind a router, no reply to discovery). It is listed
+    /// at once, reached (a temporary address is added if the laptop is not in its range) and checked like the others.
+    /// </summary>
+    private async Task AddByIpAsync()
+    {
+        if (_stop.Enabled) { AppendLog("Wait for the scan to finish (or press Stop), then add the device."); return; }
+        if (CameraTools.Ask(this, "IP address of the device to add:", "") is not { } text) return;
+        string t = text.Trim();
+        if (t.Count(c => c == '.') != 3 || !IPAddress.TryParse(t, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+            || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.Broadcast))
+        {
+            MessageBox.Show(this, $"\"{t}\" is not a device address. Type it like 192.168.1.64.", "Add by IP", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (_engine == null || _web == null)
+        {
+            if (await SetUpSessionAsync(_demo.Checked && _demo.Visible) is null) return;
+            _plain.Clear();
+            _logged.Clear();
+            _panel.Tools = CreateDeviceTools();
+            _engine!.Log += AppendLog;
+        }
+        if (_engine!.Devices.FirstOrDefault(x => x.Ip.Equals(ip)) is { } known)
+        {
+            AppendLog($"{ip} is already in the list.");
+            UpsertRow(known);
+            ShowDeviceView(known);
+            return;
+        }
+        var d = _engine.AddManual(ip);
+        UpsertRow(d);
+        AppendLog($"Added {ip} by hand. Checking it…");
+        bool answered = await TryReconnectAsync(d);
+        if (!answered) AppendLog($"{ip} did not answer yet. Check the address, the cable or VLAN, then press ↻ on its page.");
+        _sweeper?.Check(new[] { d });
+        ShowDeviceView(d);
     }
 
     private DeviceTools CreateDeviceTools()
@@ -1021,7 +1263,7 @@ internal sealed class MainForm : Form, IShell
                     if (_profiles.GetValueOrDefault(ProfileKey(d)) is { CustomUrls.Count: > 0 } p) OpenWeb(p.CustomUrls[0], d, external);
                     break;
                 case WebPageStatus.JoinFailed:
-                    AppendLog($"Could not reach {d.Ip}: isolated mode could not add an address in {result.Range}. See Network Manager.");
+                    AppendLog($"Could not reach {d.Ip}: isolated mode could not add an address in {result.Range}. See Network.");
                     break;
                 case WebPageStatus.NotJoinable:
                     AppendLog($"{d.Ip} is not a device address (broadcast, multicast or loopback).");
@@ -1081,7 +1323,6 @@ internal sealed class MainForm : Form, IShell
         AppendLog($"Saved {saved.DisplayName} ({saved.Ip}) in the inventory.");
         _profiles = LoadProfiles();
         if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == saved.Ip) is { } dev) UpsertRow(dev);
-        _inventory.Reload();
     }
 
     private void EditProfile(Device d)
@@ -1100,7 +1341,6 @@ internal sealed class MainForm : Form, IShell
             AppendLog($"Saved {saved.DisplayName} ({saved.Ip}) in the inventory.");
             _profiles = LoadProfiles();
             UpsertRow(d);
-            _inventory.Reload();
         }
         catch (ArgumentException ex) { MessageBox.Show(this, ex.Message, "Device profile", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
@@ -1112,9 +1352,8 @@ internal sealed class MainForm : Form, IShell
         if (MessageBox.Show(this, $"Forget {d.Ip}? This removes {what} and hides it from the list until the next scan.",
                 "Forget device", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         if (p != null) _svc.Store.Forget(p.Id);
-        if (_rows.Remove(d.Ip.ToString(), out var item)) _list.Items.Remove(item);
+        if (_rows.Remove(d.Ip.ToString(), out var item) && item.ListView != null) _list.Items.Remove(item);
         _profiles = LoadProfiles();
-        _inventory.Reload();
         UpdateDeviceCount();
         AppendLog($"Forgot {d.Ip}.");
     }
@@ -1149,7 +1388,7 @@ internal sealed class MainForm : Form, IShell
     {
         if (_engine == null) return;
         var d = _engine.MoveDevice(old, ip);
-        if (_rows.Remove(old.Ip.ToString(), out var item)) _list.Items.Remove(item);
+        if (_rows.Remove(old.Ip.ToString(), out var item) && item.ListView != null) _list.Items.Remove(item);
         UpsertRow(d);
         if (select) SelectRow(d);
         AppendLog($"{old.Ip} moved to {ip}. Waiting for it to answer there (a camera can take a minute to restart)…");
@@ -1162,17 +1401,45 @@ internal sealed class MainForm : Form, IShell
         AppendLog($"{ip}: not answering at its new address yet. Run a scan in a minute, or check its cable and power.");
     }
 
-    /// <summary>Several cameras: new addresses in order, or all clocks set to this laptop's time.</summary>
-    internal async Task BatchCamerasAsync(bool clocks)
+    /// <summary>The selected cameras: new addresses in order, or all clocks set to this laptop's time.</summary>
+    private async Task BatchCamerasAsync(bool clocks, IReadOnlyList<Device> picked)
     {
         if (_engine == null || _panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
-        var cams = _engine.Devices.Where(d => d.Kind == DeviceKind.Camera && d.Category != DeviceCategory.Recorder).ToList();
-        if (cams.Count == 0) { AppendLog("No cameras found yet."); return; }
+        var cams = picked.Where(d => d.Kind == DeviceKind.Camera && d.Category != DeviceCategory.Recorder).ToList();
+        if (cams.Count == 0)
+        {
+            MessageBox.Show(this, "None of the selected devices is a camera. Select cameras (Ctrl-click, or the Cameras filter and Ctrl+A) and try again.",
+                clocks ? "Sync time" : "Change IP addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (cams.Count < picked.Count) AppendLog($"{picked.Count - cams.Count} selected device(s) are not cameras and were left out.");
         var targets = cams.Select(d => new CameraTarget(d, DevicePanel.PickLogin(d, tools, LoginService.Onvif), tools.SourceFor(d.Ip))).ToList();
         var taken = _engine.Devices.Select(d => d.Ip).ToList();
         var moved = CameraTools.Batch(this, targets, taken, clocks, AppendLog, (t, typed) => t.Login != null ? t : t with { Login = typed });
         foreach (var (old, ip) in moved) await DeviceMovedAsync(old, ip, select: false);
         UpdateButtons();
+    }
+
+    /// <summary>Restarts the selected cameras (over ONVIF, with their saved logins), after one question.</summary>
+    private async Task RestartSeveralAsync(IReadOnlyList<Device> picked)
+    {
+        if (_engine == null || _panel.Tools is not { } tools) { AppendLog("Run a scan first."); return; }
+        var cams = picked.Where(d => d.Kind == DeviceKind.Camera).ToList();
+        if (cams.Count == 0) { MessageBox.Show(this, "None of the selected devices is a camera.", "Restart", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (MessageBox.Show(this, $"Restart {cams.Count} camera(s)?\n\nEach stops recording and streaming for about a minute while it restarts. " +
+                "Cameras without a saved login are skipped (log in on the camera's page first).", "Restart",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        int ok = 0, skipped = 0;
+        foreach (var d in cams)
+        {
+            var t = new CameraTarget(d, DevicePanel.PickLogin(d, tools, LoginService.Onvif), tools.SourceFor(d.Ip));
+            if (t.Login == null) { skipped++; AppendLog($"{d.Ip}: not restarted (no saved login)."); continue; }
+            var r = await Task.Run(() => OnvifAdmin.RebootAsync(d.Ip, t.OnvifPort, t.Login, t.Source, CancellationToken.None));
+            AppendLog($"{d.Ip}: restart: {r.Message}");
+            if (r.Ok) ok++;
+        }
+        MessageBox.Show(this, $"{ok} of {cams.Count} camera(s) are restarting." + (skipped > 0 ? $" {skipped} had no saved login and were skipped." : ""),
+            "Restart", MessageBoxButtons.OK, ok == cams.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     // ------------------------------------------------------------------ devices found by MAC only (no IP)
@@ -1190,7 +1457,6 @@ internal sealed class MainForm : Form, IShell
             item = new ListViewItem("") { Tag = c };
             for (int i = 1; i < _list.Columns.Count; i++) item.SubItems.Add("");
             _rows[key] = item;
-            _list.Items.Add(item);
         }
         item.Tag = c;
         string? vendor = OuiDatabase.Default.Lookup(c.Mac);
@@ -1206,6 +1472,7 @@ internal sealed class MainForm : Form, IShell
             _dhcp?.IsApproved(c.Mac) == true ? "Waiting for it to ask again (DHCP)…" : "! Has no IP: click to give it one",
             "It is asking for an address. Click it (or right-click → Give it an address) to give it one.");
         item.ForeColor = Theme.Warn;
+        Place(item);
         UpdateDeviceCount();
     }
 
@@ -1280,7 +1547,7 @@ internal sealed class MainForm : Form, IShell
         }
         // It took the address: now it is a normal device. Check it (ports, web page, type) and select it.
         var d = _engine.AddLeased(IPAddress.Parse(c.LeasedIp), c.Mac, c.Hostname);
-        if (_rows.Remove(WaitingKey(c.Mac), out var old)) _list.Items.Remove(old);
+        if (_rows.Remove(WaitingKey(c.Mac), out var old) && old.ListView != null) _list.Items.Remove(old);
         UpsertRow(d);
         SelectRow(d);
         await Task.Delay(2000); // let it finish starting its services
@@ -1373,9 +1640,9 @@ internal sealed class MainForm : Form, IShell
     private Task TraceSelectedAsync() => OpenToolAsync("Trace", r =>
         new TraceWindow(_demoSite != null ? new DemoHealth(_demoSite) : new IcmpHopProber(), r.Device.Ip, r.Source, r.Device.Description, this));
 
-    private void Export()
+    private void Export(IReadOnlyCollection<Device> devices)
     {
-        if (_engine == null || _engine.Devices.Count == 0) { AppendLog("Nothing to export yet - run a scan first."); return; }
+        if (devices.Count == 0) { AppendLog("Nothing to export: no devices in the list (run a scan first) or none selected."); return; }
         using var dlg = new SaveFileDialog
         {
             Filter = "CSV (Excel)|*.csv",
@@ -1384,7 +1651,7 @@ internal sealed class MainForm : Form, IShell
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            File.WriteAllText(dlg.FileName, CsvExporter.ToCsv(_engine.Devices), new System.Text.UTF8Encoding(true));
+            File.WriteAllText(dlg.FileName, CsvExporter.ToCsv(devices), new System.Text.UTF8Encoding(true));
             AppendLog("Saved " + dlg.FileName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1478,7 +1745,12 @@ internal sealed class MainForm : Form, IShell
         if (InvokeRequired) { Post(() => AppendLog(message)); return; }
         _svc.Log.Info(message);
         if (IsDisposed || _log.IsDisposed) return;
-        _log.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
+        string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        _log.AppendText(line + Environment.NewLine);
+        _logLines.Add(line);
+        if (_logLines.Count > 5000) _logLines.RemoveRange(0, 1000);
+        _latest.Text = message.Replace(Environment.NewLine, " ");
+        _panel.LogAdded(line);
     }
 
     /// <summary>
@@ -1520,14 +1792,26 @@ internal sealed class MainForm : Form, IShell
             Snap(this, Path.Combine(folder, $"{theme}-3b-device-view.png"));
 
             // The device view's tabs.
-            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Configure", "3e-configure"), ("Details", "3d-details"), ("Overview", "3f-overview") })
+            foreach (var (tab, file) in new[] { ("Live view", "3c-live-view"), ("Configure", "3e-configure"), ("Health", "3d-health"), ("Logs", "3g-logs"), ("Overview", "3f-overview") })
             {
                 _panel.ShowTab(tab);
                 await Task.Delay(tab == "Live view" ? 4000 : 600);
                 Snap(this, Path.Combine(folder, $"{theme}-{file}.png"));
             }
 
+            // Device Manager: a filter, then several devices selected.
             ShowList();
+            _filters.Select(FilterProblems);
+            await Task.Delay(500);
+            Snap(this, Path.Combine(folder, $"{theme}-3h-filter-problems.png"));
+            _filters.Select(FilterCameras);
+            _list.BeginUpdate();
+            foreach (ListViewItem i in _list.Items) i.Selected = true;
+            _list.EndUpdate();
+            await Task.Delay(500);
+            Snap(this, Path.Combine(folder, $"{theme}-3i-several-selected.png"));
+            _filters.Select(FilterAll);
+            if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == "10.0.5.21") is { } again) SelectRow(again);
             await PingSelectedAsync();
             await Task.Delay(5000);
             if (OwnedForms.LastOrDefault() is { } ping) { Snap(ping, Path.Combine(folder, $"{theme}-4-ping.png")); ping.Close(); }
@@ -1535,13 +1819,6 @@ internal sealed class MainForm : Form, IShell
             if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == "192.168.1.108") is { } dahua) SelectRow(dahua);
             await Task.Delay(15000);
             Snap(this, Path.Combine(folder, $"{theme}-6-restart-loop.png"));
-            using (var flash = new FlashTestWindow(new DelayTracker()))
-            {
-                flash.Show(this);
-                await Task.Delay(800);
-                Snap(flash, Path.Combine(folder, $"{theme}-8-flash-test.png"));
-                flash.Close();
-            }
             await TraceSelectedAsync();
             await Task.Delay(4000);
             if (OwnedForms.LastOrDefault() is { } trace) { Snap(trace, Path.Combine(folder, $"{theme}-7-trace.png")); trace.Close(); }
@@ -1557,12 +1834,16 @@ internal sealed class MainForm : Form, IShell
 
             // Every page of the sidebar.
             int n = 10;
-            foreach (var page in new Page[] { _dashboard, _inventory, _networkPage, _browser, _diagnostics, _history, _settings })
+            foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings })
             {
                 ShowPage(page);
                 await Task.Delay(page == _browser ? 3000 : 1200);
                 Snap(this, Path.Combine(folder, $"{theme}-{n++}-{page.Title.ToLowerInvariant().Replace(' ', '-')}.png"));
             }
+            ShowPage(_networkPage);
+            _networkPage.ShowDiagnosis();
+            await Task.Delay(1500);
+            Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-diagnosis.png"));
             ShowPage(_discovery);
 
             WindowState = FormWindowState.Normal;
@@ -1601,9 +1882,9 @@ internal sealed class MainForm : Form, IShell
     }
 }
 
-/// <summary>The scan screen, hosted as a page.</summary>
+/// <summary>Device Manager: the scan screen and the device pages, hosted as a page.</summary>
 internal sealed class DiscoveryHostPage : Page
 {
-    public override string Title => "Device Discovery";
+    public override string Title => "Device Manager";
     public override string Glyph => ""; // search
 }

@@ -22,7 +22,7 @@ gateway competition) and the health check.
 | `TestRealWindowsIsolatedNetwork` | Real netsh on a real adapter: backup taken; joined address is a normal address that Windows itself uses to reach the device (so the browser works); the internet route and its source address do not change; one-device routes; typed address added/removed; public address refused; the adapter's own address can never be removed; Stop leaves the adapter identical to the backup; a "crash" is undone by Recover. |
 | `TestRealWindowsServicePipe` | The service over its real pipe with the real ACL and caller check; invalid adapter ids refused; when the app disconnects (crash) the network is restored. |
 | Service from the published exe | `sc create` with the real single-file exe, service starts, a foreign program (PowerShell) is refused and the refusal is logged, `sc stop` stops it. |
-| UI smoke test | The published app runs the demo site in light and dark themes and screenshots every page (Dashboard, Discovery, Inventory, Network Manager, Browser, Diagnostics, History, Settings) and window. Any UI exception fails the build. Screenshots are attached to each CI run. |
+| UI smoke test | The published app runs the demo site in light and dark themes and screenshots every area (Sites, Device Manager with its filters and several devices selected, a device's tabs, Network with its Diagnosis tab, Web pages, Activity, Settings) and window. Any UI exception fails the build. Screenshots are attached to each CI run. |
 
 ## 3. Hardware tests (before each release)
 
@@ -36,14 +36,14 @@ Keep Wi-Fi connected throughout and check **internet still works** (open a web p
 | 1 | Install | Run setup as a normal user (accept UAC). | Service "Camera Finder Network" running (services.msc). App starts without a UAC prompt. |
 | 2 | DHCP device | Laptop ↔ switch with a DHCP router and one camera. Scan. | Camera listed with type, manufacturer, ports, web page. Opens in the built-in browser. 🌐 |
 | 3 | Static device, same range | Direct cable to a camera at the laptop's static range. Scan. | Found by sweep; no isolated-mode changes needed. 🌐 |
-| 4 | Unfamiliar subnet | Direct cable to a factory-default Hikvision (192.0.0.64) or any device in a range the laptop is not in. Scan (accept isolated mode). | Device found, Network Manager lists the added address; web page opens in the built-in browser **without binding tricks** (the browser itself reaches it). 🌐 |
+| 4 | Unfamiliar subnet | Direct cable to a factory-default Hikvision (192.0.0.64) or any device in a range the laptop is not in. Scan (accept isolated mode). | Device found, Network → Connection lists the added address; web page opens in the built-in browser **without binding tricks** (the browser itself reaches it). 🌐 |
 | 5 | Device range = Wi-Fi range | Device at 192.168.1.64 on the cable while Wi-Fi is 192.168.1.0/24. | Isolated mode refuses to take over the range; the device is reached through a one-device /32 route; Wi-Fi internet unaffected. 🌐 |
 | 6 | No web interface | A device with no HTTP (e.g. Kantech controller). | Listed; "no web interface" message; type from other evidence or Unknown, never a guess. |
 | 7 | HTTPS self-signed | Camera with HTTPS only. Open. | Certificate bar appears (never silently accepted); "Trust" stores it; page loads; trust visible and removable in Settings. A different certificate on the same device triggers the bar again. |
 | 8 | Several devices on an isolated switch | 3+ devices of different makers in 2-3 ranges + a PLC/I-O module if available. | All found; categories sensible with confidence; PLC on 102/44818/502 identified. |
-| 9 | Duplicate IP | Two devices set to the same IP. | Row shows IP CONFLICT; log line; Diagnostics shows a Problem with both MACs. |
-| 10 | Cable unplugged | Unplug during and after a scan. | Dashboard shows no link; Diagnostics "no link" with what to do; no crash. |
-| 11 | App crash | With isolated mode on, end CameraFinder.exe in Task Manager. | Within seconds the service restores the adapter (Network Manager after restart shows no changes; `ipconfig` shows only the original addresses). 🌐 |
+| 9 | Duplicate IP | Two devices set to the same IP. | Row shows IP CONFLICT; log line; the Problems filter lists it; Network → Diagnosis shows a Problem with both MACs. |
+| 10 | Cable unplugged | Unplug during and after a scan. | Sites shows no link; Network → Diagnosis "no link" with what to do; no crash. |
+| 11 | App crash | With isolated mode on, end CameraFinder.exe in Task Manager. | Within seconds the service restores the adapter (Network → Connection after restart shows no changes; `ipconfig` shows only the original addresses). 🌐 |
 | 12 | Windows restart | With isolated mode on, restart Windows (power off if possible). | After boot the service undoes the leftovers; service log says so. |
 | 13 | Restore | Press Restore network. | "back to its original settings"; any difference is reported. |
 | 14 | Update | Install the previous release, then let the new one update it. | UAC prompt on close, service stopped/updated/started, app relaunches as the normal user. |
