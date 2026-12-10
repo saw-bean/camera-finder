@@ -53,7 +53,15 @@ public sealed class OnvifClient : IOnvifClient
             report.Model = Text(info.Doc, "Model");
             report.Firmware = Text(info.Doc, "FirmwareVersion");
             report.Serial = Text(info.Doc, "SerialNumber");
-            if (login is { IsEmpty: false }) report.LoginAccepted = true;
+            if (login is { IsEmpty: false })
+            {
+                report.LoginAccepted = true;
+                // Does it also answer without any login? (ONVIF authentication turned off: a security finding.)
+                using var anonymous = CreateHttp(null, source);
+                var open = await CallAsync(anonymous, url, Device("GetDeviceInformation"), null, clock, ct);
+                report.OpenWithoutLogin = open.Doc != null && !open.AuthFailed;
+            }
+            else report.OpenWithoutLogin = true;
         }
         else report.Unsupported.Add("The camera did not report its model over ONVIF");
 

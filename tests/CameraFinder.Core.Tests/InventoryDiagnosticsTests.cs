@@ -15,7 +15,7 @@ static partial class Tests
         string path = TempDb();
         using (var store = new DeviceStore(path))
         {
-            Assert.Equal(1, store.SchemaVersion, "schema migrated to the latest version");
+            Assert.Equal(DeviceStore.LatestSchema, store.SchemaVersion, "schema migrated to the latest version");
             var cam = new Device(IPAddress.Parse("10.0.5.21")) { Mac = "00:40:8c:00:00:21", Vendor = "Axis", Model = "P3245" };
             cam.Sources |= DiscoverySource.Onvif;
             long scan = store.RecordScan(DateTime.Now.AddMinutes(-1), "Ethernet", new[] { Subnet.Parse("10.0.5.0/24") }, false, new[] { cam });
@@ -48,7 +48,7 @@ static partial class Tests
             Assert.True(threw, "foreign JSON refused");
         }
         using (var reopened = new DeviceStore(path))
-            Assert.True(reopened.Devices(true).Count == 1 && reopened.SchemaVersion == 1, "data survives reopening; no migration re-run");
+            Assert.True(reopened.Devices(true).Count == 1 && reopened.SchemaVersion == DeviceStore.LatestSchema, "data survives reopening; no migration re-run");
     }
 
     public static void TestInventorySettingsAndCertificates()

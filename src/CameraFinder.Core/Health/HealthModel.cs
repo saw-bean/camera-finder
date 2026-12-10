@@ -68,6 +68,8 @@ public sealed class OnvifReport
     public bool Answered { get; set; }
     /// <summary>True: login accepted. False: refused. Null: no login was needed or tried.</summary>
     public bool? LoginAccepted { get; set; }
+    /// <summary>The camera answered GetDeviceInformation without any login (ONVIF authentication is off); null = not tried.</summary>
+    public bool? OpenWithoutLogin { get; set; }
     public string? LoginError { get; set; }
 
     public string? Manufacturer { get; set; }
