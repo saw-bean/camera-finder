@@ -18,8 +18,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Install libpcap (for the capture test)
-        run: sudo apt-get install -y libpcap0.8
+      - name: Install libpcap (for the capture test; refresh the package list first so later installs find current packages)
+        run: sudo apt-get update && sudo apt-get install -y libpcap0.8
       - name: Unit tests
         run: dotnet run --project tests/CameraFinder.Core.Tests -c Release -- --unit-only
       - name: Live bandwidth and ffprobe against a real RTSP server (mediamtx + ffmpeg, digest and basic login)

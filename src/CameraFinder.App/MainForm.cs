@@ -875,7 +875,7 @@ internal sealed class MainForm : Form, IShell
         SetScanning(true);
         _cts = new CancellationTokenSource();
 
-        _engine.Log += AppendLog;
+        _engine!.Log += AppendLog; // set by SetUpSessionAsync
         var engine = _engine;
         string? wanted = string.IsNullOrWhiteSpace(_find.Text) ? null : _find.Text.Trim();
         _foundTarget = null;
