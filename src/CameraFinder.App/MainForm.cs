@@ -77,18 +77,27 @@ internal sealed partial class MainForm : Form, IShell
 
     private readonly FluentListView _list = new() { MultiSelect = true, Dock = DockStyle.Fill, HideSelection = false };
     private readonly FluentButton _addIp = Btn("Add by IP…", minWidth: 100);
+    private readonly FluentButton _scanMore = Btn("▾", minWidth: 30);
+    private readonly FluentButton _overflow = Btn("⋯", minWidth: 36);
+    private readonly ContextMenuStrip _overflowMenu = new();
+    private readonly ContextMenuStrip _selMoreMenu = new();
+    private Control? _topRow;
+    private Form? _scanOptions;
+    /// <summary>Devices ticked in the list (the action bar works on these). Clicking a row elsewhere opens it.</summary>
+    private readonly HashSet<ListViewItem> _ticked = new();
+    private readonly ToolStripStatusLabel _lastLine = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft, IsLink = true, LinkBehavior = LinkBehavior.HoverUnderline };
+    private readonly ToolStripStatusLabel _adapterLabel = new() { IsLink = true, LinkBehavior = LinkBehavior.HoverUnderline, ToolTipText = "Scan options" };
+    private readonly HashSet<int> _extraColumns = new();
+    private readonly FlowLayoutPanel _pageHeader = new() { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 0) };
 
     // Device Manager: filters, search, the bar for several selected devices, the empty state, the latest log line.
     private const string FilterAll = "All", FilterCameras = "Cameras", FilterRecorders = "Recorders", FilterNetwork = "Network gear", FilterProblems = "Problems";
     private readonly TabStrip _filters = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
-    private readonly TextBox _search = new() { Width = 240, PlaceholderText = "Search: IP, name, MAC, maker  (Ctrl+F)", Margin = new Padding(3, 6, 0, 3), Anchor = AnchorStyles.Right };
+    private readonly TextBox _search = new() { PlaceholderText = "Search IP, name, MAC, maker  (Ctrl+F)" };
     private readonly FlowLayoutPanel _selBar = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false, Padding = new Padding(10, 4, 10, 4) };
     private readonly Label _selCount = new() { AutoSize = true, Margin = new Padding(0, 9, 12, 0) };
     private readonly Label _empty = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Tag = "secondary",
-        Text = "No devices yet.\n\nPlug the laptop into the device or its switch, pick the Ethernet adapter above and press Scan (F5).\nKnow its address? Use Add by IP." };
-    private readonly LinkLabel _latest = new() { AutoSize = true, AutoEllipsis = true, Margin = new Padding(0, 9, 12, 0) };
-    private readonly FluentButton _saved = Btn("Saved devices…");
-    private readonly ContextMenuStrip _exportMenu = new();
+        Text = "No devices yet.\n\nPlug the laptop into the device or its switch and press Scan (F5).\nThe adapter and other options are under Scan ▾. Know the address? Add by IP." };
     private readonly ContextMenuStrip _multiMenu = new();
     private readonly Label _crumb = new() { AutoSize = true, Margin = new Padding(12, 9, 0, 0), Tag = "secondary" };
     private readonly List<string> _logLines = new();
@@ -96,12 +105,9 @@ internal sealed partial class MainForm : Form, IShell
 
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private readonly DevicePanel _panel = new();
-    private readonly FluentButton _export = Btn("Export ▾");
     private readonly FluentButton _removeIps = Btn("Restore network");
     private readonly ToolStripStatusLabel _npcap = new() { Margin = new Padding(12, 3, 0, 2) };
     private readonly ToolStripStatusLabel _netState = new() { Margin = new Padding(12, 3, 0, 2) };
-    private readonly Label _devicesTitle = new() { Text = "Devices", AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
-    private readonly Label _devicesCount = new() { Text = "", AutoSize = true, Tag = "secondary", Margin = new Padding(8, 2, 0, 6) };
 
     private readonly ToolStripStatusLabel _status = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripProgressBar _progress = new() { Width = 160 };
@@ -112,7 +118,7 @@ internal sealed partial class MainForm : Form, IShell
     private readonly AppServices _svc;
     private ScanEngine? _engine;
     private CancellationTokenSource? _cts;
-    private int _sortColumn;
+    private int _sortColumn = -1; // -1: problems first, then by address
     private Dictionary<string, DeviceProfile> _profiles = new();
 
     // Set per scan: how "Open web page" reaches a device (real network, or the demo site).
@@ -265,38 +271,41 @@ internal sealed partial class MainForm : Form, IShell
     // Column share of the list width (percent). Columns are re-fitted whenever the list is resized,
     // so the whole table is visible without a horizontal scroll bar.
     private const int ColName = 1, ColType = 2, ColStatus = 3, ColMaker = 4, ColMac = 5, ColPorts = 6;
-    private static readonly (string Name, int Share)[] ColumnShares =
+    /// <summary>The list's columns (by data index): header, share of the width, and where it shows (Name first).</summary>
+    private static readonly (string Name, int Share, int Order)[] Columns =
     {
-        ("IP address", 11), ("Name / model", 18), ("Type", 12), ("Status", 30), ("Manufacturer", 13), ("MAC", 10), ("Ports", 6),
+        ("IP address", 14, 2), ("Name", 30, 0), ("Type", 16, 3), ("Status", 40, 1), ("Make", 14, 4), ("MAC", 15, 5), ("Ports", 10, 6),
     };
+    private static readonly int[] OptionalColumns = { ColMaker, ColMac, ColPorts };
 
     private void BuildLayout()
     {
-        // Page title, then the scan card. Row 1: adapter (stretches), refresh, Add by IP, Scan, Stop.
-        var row1 = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty };
-        row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 4; i++) row1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row1.Controls.Add(Caption("Adapter"), 0, 0);
-        row1.Controls.Add(_adapters, 1, 0);
-        _refresh.MinimumSize = new Size(36, 32);
-        if (Theme.Icons != null) { _refresh.Font = Theme.Icons; _refresh.Text = "\uE72C"; } // Refresh icon
-        row1.Controls.Add(_refresh, 2, 0);
-        _addIp.Margin = new Padding(14, 3, 3, 3);
-        row1.Controls.Add(_addIp, 3, 0);
-        _scan.Margin = new Padding(6, 3, 3, 3);
-        row1.Controls.Add(_scan, 4, 0);
-        row1.Controls.Add(_stop, 5, 0);
+        // Device Manager is where most of the time is spent, so it shows only what is needed to decide what to do:
+        // one row on top (search, filters, Add by IP, Scan), the list, and nothing else. Settings for the scan are
+        // behind Scan ▾, rarely used things behind ⋯, and the action bar takes the top row's place while devices
+        // are ticked.
+        _search.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _search.Margin = new Padding(0, 8, 12, 0);
+        _scanMore.Margin = new Padding(0, 3, 3, 3);
+        _scan.Margin = new Padding(8, 3, 0, 3);
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = 46, ColumnCount = 7, RowCount = 1, Padding = new Padding(0, 0, 0, 4) };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 5; i++) top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.Controls.Add(_search, 0, 0);
+        top.Controls.Add(_filters, 1, 0);
+        top.Controls.Add(_addIp, 2, 0);
+        top.Controls.Add(_scan, 3, 0);
+        top.Controls.Add(_stop, 4, 0);
+        top.Controls.Add(_scanMore, 5, 0);
+        top.Controls.Add(_overflow, 6, 0);
+        _stop.Visible = false;
+        _topRow = top;
 
-        // Row 2: options. Wraps onto another line rather than hiding anything if the window is narrow.
-        var row2 = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
+        // Scan ▾: how to scan (set once per site, if ever).
         foreach (int sec in new[] { 5, 10, 20, 30, 60, 120, 300 }) _listen.Items.Add(sec);
         _listen.SelectedItem = 30;
-        row2.Controls.AddRange(new Control[] { Caption("Listen (s)"), _listen, Caption("Stop when found", 16), _find, _safeMode, _demo, _isolation });
-
-        var header = new FluentCard { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, RowCount = 2 };
-        header.Controls.Add(row1, 0, 0);
-        header.Controls.Add(row2, 0, 1);
+        BuildScanOptions();
 
         var tips = new ToolTip { AutoPopDelay = 15000 };
         tips.SetToolTip(_find, "Type the IP or MAC you are looking for (or the last digits of the MAC on the device's label). " +
@@ -307,89 +316,91 @@ internal sealed partial class MainForm : Form, IShell
         tips.SetToolTip(_removeIps, "End isolated mode: remove every address and route Camera Finder added and put the Ethernet adapter back as it was.");
         tips.SetToolTip(_refresh, "Reload the list of network adapters.");
         tips.SetToolTip(_addIp, "Add a device by its address, when you know it but the scan does not list it (another VLAN, behind a router).");
-        tips.SetToolTip(_saved, "Every device you gave a name or notes, with export and import.");
+        tips.SetToolTip(_scanMore, "Scan options: adapter, listen time, find one device, safe mode, demo.");
+        tips.SetToolTip(_overflow, "Export, saved devices, columns, restore network.");
 
-        // Filters and search: one row above the list.
+        // Filters: counts on each, the list follows.
         foreach (var f in new[] { FilterAll, FilterCameras, FilterRecorders, FilterNetwork, FilterProblems }) _filters.Add(f);
-        var filterRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 8, 0, 0) };
-        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        filterRow.Controls.Add(_filters, 0, 0);
-        filterRow.Controls.Add(_search, 1, 0);
 
-        // Several devices selected (Ctrl-click / Shift-click): what can be done to all of them.
-        FluentButton SelBtn(string text, Func<Task> run)
+        // Ticked devices: the action bar takes the top row's place.
+        FluentButton SelBtn(string text, Func<Task> run, bool primary = false)
         {
             var b = Btn(text);
+            b.Primary = primary;
             b.Click += async (_, _) => { try { await run(); } catch (Exception ex) { AppendLog($"{text}: {ex.Message}"); } };
             return b;
         }
+        var selMore = Btn("More ▾");
+        selMore.Click += (_, _) => _selMoreMenu.Show(selMore, new Point(0, selMore.Height));
+        _selMoreMenu.Items.Add("New install helper…", null, (_, _) => NewInstall(TickedDevices()));
+        _selMoreMenu.Items.Add("Save to the site", null, (_, _) => FileUnderSite(TickedDevices()));
+        _selMoreMenu.Items.Add(new ToolStripSeparator());
+        _selMoreMenu.Items.Add("Export…", null, (_, _) => Export(TickedDevices()));
+        _selMoreMenu.Items.Add("Copy IP addresses", null, (_, _) => Ui.Copy(string.Join(Environment.NewLine, TickedDevices().Select(d => d.Ip))));
+        var clear = new LinkLabel { Text = "Clear", AutoSize = true, Margin = new Padding(14, 11, 0, 0) };
+        clear.LinkClicked += (_, _) => ClearTicks();
+        var all = new LinkLabel { Text = "Tick all shown", AutoSize = true, Margin = new Padding(14, 11, 0, 0) };
+        all.LinkClicked += (_, _) => TickAllShown();
+        _selCount.Font = Theme.BodyStrong;
+        _selBar.Dock = DockStyle.Top;
+        _selBar.AutoSize = false;
+        _selBar.Height = 46;
+        _selBar.WrapContents = false;
+        _selBar.Padding = new Padding(0, 0, 0, 4);
         _selBar.Controls.AddRange(new Control[]
         {
             _selCount,
-            SelBtn("Change IP…", () => BatchCamerasAsync(clocks: false, SelectedDevices())),
-            SelBtn("Sync time", () => BatchCamerasAsync(clocks: true, SelectedDevices())),
-            SelBtn("Change password…", () => ChangePasswordSeveralAsync(SelectedDevices())),
-            SelBtn("Restart…", () => RestartSeveralAsync(SelectedDevices())),
-            SelBtn("New install…", () => { NewInstall(SelectedDevices()); return Task.CompletedTask; }),
-            SelBtn("Export…", () => { Export(SelectedDevices()); return Task.CompletedTask; }),
-            SelBtn("Clear selection", () => { _list.SelectedItems.Clear(); return Task.CompletedTask; }),
+            SelBtn("Change IP…", () => BatchCamerasAsync(clocks: false, TickedDevices())),
+            SelBtn("Sync time", () => BatchCamerasAsync(clocks: true, TickedDevices())),
+            SelBtn("Change password…", () => ChangePasswordSeveralAsync(TickedDevices())),
+            SelBtn("Restart…", () => RestartSeveralAsync(TickedDevices())),
+            selMore, all, clear,
         });
 
-        // The device list (or, before the first scan, what to do).
-        foreach (var (name, _) in ColumnShares) _list.Columns.Add(name, 100);
+        // The list: a tick box and a status dot on each row; Name, Status, IP, Type. Make, MAC and ports on request (⋯ → Columns).
+        foreach (var (name, _, _) in Columns) _list.Columns.Add(name, 100);
+        for (int i = 0; i < Columns.Length; i++) _list.Columns[i].DisplayIndex = Columns[i].Order;
         _list.ClientSizeChanged += (_, _) => FitColumns();
-        _list.HighlightColumn = 2; // the type in accent colour
-        _list.SmallImageList = new ImageList { ImageSize = new Size(1, 30) }; // taller, Windows 11-like rows
+        _list.HighlightColumn = -1;
+        _list.TickColumn = ColName;
+        _list.Ticked = item => _ticked.Contains(item);
+        _list.Dot = DotColor;
+        _list.MutedColumns = new HashSet<int> { ColType, ColMaker, ColMac, ColPorts };
+        _list.SmallImageList = new ImageList { ImageSize = new Size(1, 34) }; // roomy rows
         _list.ContextMenuStrip = _menu;
-        _devicesTitle.Font = Theme.Subtitle;
-        var titleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Dock = DockStyle.Fill };
-        titleRow.Controls.AddRange(new Control[] { _devicesTitle, _devicesCount });
         var listHost = new Panel { Dock = DockStyle.Fill };
         listHost.Controls.Add(_list);
         listHost.Controls.Add(_empty);
         _list.Visible = false;
-        var devicesCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 2 };
-        devicesCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var devicesCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(4, 2, 4, 2) };
         devicesCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        devicesCard.Controls.Add(titleRow, 0, 0);
-        devicesCard.Controls.Add(listHost, 0, 1);
+        devicesCard.Controls.Add(listHost, 0, 0);
 
         // A device's own page: Back and where you are, then the device (filled in automatically).
         var deviceCard = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(2) };
         deviceCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         deviceCard.Controls.Add(_panel, 0, 0);
-        var back = Ui.Btn("← Back", minWidth: 90);
+        var back = Ui.Btn("←", minWidth: 40);
         back.Click += (_, _) => ShowList();
-        var backBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 8) };
+        tips.SetToolTip(back, "Back to the list (Backspace or Esc)");
+        var backBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
         backBar.Controls.AddRange(new Control[] { back, _crumb });
         _deviceView.Controls.Add(deviceCard);
         _deviceView.Controls.Add(backBar);
         _deviceView.Visible = false;
 
-        // The list's page: docking is applied from the last control added to the first.
-        var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 8, 0, 4) };
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _latest.Dock = DockStyle.Fill;
-        _latest.AutoSize = false;
-        _latest.Height = 24;
-        var listButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
-        listButtons.Controls.AddRange(new Control[] { _saved, _export, _removeIps });
-        bottom.Controls.Add(_latest, 0, 0);
-        bottom.Controls.Add(listButtons, 1, 0);
+        // Docking is applied from the last control added to the first.
         _listView.Controls.Add(devicesCard);
         _listView.Controls.Add(_selBar);
-        _listView.Controls.Add(filterRow);
-        _listView.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
-        _listView.Controls.Add(header);
-        _listView.Controls.Add(bottom);
-
+        _listView.Controls.Add(top);
+        BuildOverflowMenu();
         _discovery.Controls.Add(_listView);
         _discovery.Controls.Add(_deviceView);
 
         var statusStrip = new StatusStrip { ShowItemToolTips = true, Padding = new Padding(0, 2, 0, 2) };
         statusStrip.Items.Add(_status);
+        statusStrip.Items.Add(_lastLine);
+        statusStrip.Items.Add(_adapterLabel);
         statusStrip.Items.Add(_netState);
         statusStrip.Items.Add(_npcap);
         statusStrip.Items.Add(_update);
@@ -410,17 +421,15 @@ internal sealed partial class MainForm : Form, IShell
 
         // The same header over every page: its title and one line on what it is for.
         _pageTitle.Font = new Font(Theme.Subtitle.FontFamily, 16F, FontStyle.Bold);
-        var pageHeader = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 0) };
-        pageHeader.Controls.AddRange(new Control[] { _pageTitle, _pageSub });
+        _pageHeader.Controls.AddRange(new Control[] { _pageTitle, _pageSub });
         var content = new Panel { Dock = DockStyle.Fill };
         content.Controls.Add(_host);
-        content.Controls.Add(pageHeader);
+        content.Controls.Add(_pageHeader);
         Controls.Add(content);
         Controls.Add(_nav);
         Controls.Add(statusStrip);
 
         BuildMenu();
-        BuildExportMenu();
         Theme.Apply(this);
         _panel.ApplyTheme();
         _empty.ForeColor = Theme.TextSecondary;
@@ -437,25 +446,140 @@ internal sealed partial class MainForm : Form, IShell
         };
     }
 
-    /// <summary>Export ▾: the list as it is shown, or only the selected devices.</summary>
-    private void BuildExportMenu()
+    /// <summary>⋯ on the top row: things you need now and then, not on every visit.</summary>
+    private void BuildOverflowMenu()
     {
-        _exportMenu.Items.Add("Devices in the list (CSV)…", null, (_, _) => Export(ShownDevices()));
-        _exportMenu.Items.Add("Selected devices (CSV)…", null, (_, _) => Export(SelectedDevices()));
-        _exportMenu.Items.Add("Every device found (CSV)…", null, (_, _) => Export(_engine?.Devices.ToList() ?? new List<Device>()));
-        _exportMenu.Opening += (_, _) => _exportMenu.Items[1].Enabled = SelectedDevices().Count > 0;
-        _export.Click += (_, _) => _exportMenu.Show(_export, new Point(0, _export.Height));
+        _overflowMenu.Items.Add("Export the list (CSV)…", null, (_, _) => Export(ShownDevices()));
+        _overflowMenu.Items.Add("Export every device found (CSV)…", null, (_, _) => Export(_engine?.Devices.ToList() ?? new List<Device>()));
+        _overflowMenu.Items.Add("Saved devices…", null, (_, _) => InventoryPage.ShowWindow(this, this));
+        _overflowMenu.Items.Add(new ToolStripSeparator());
+        var columns = new ToolStripMenuItem("Columns");
+        foreach (int c in OptionalColumns)
+        {
+            int col = c;
+            var item = new ToolStripMenuItem(Columns[col].Name) { CheckOnClick = true };
+            item.CheckedChanged += (_, _) => { if (item.Checked) _extraColumns.Add(col); else _extraColumns.Remove(col); FitColumns(); };
+            columns.DropDownItems.Add(item);
+        }
+        _overflowMenu.Items.Add(columns);
+        _overflowMenu.Items.Add(new ToolStripSeparator());
+        var restore = (ToolStripMenuItem)_overflowMenu.Items.Add("Restore network (end isolated mode)", null, async (_, _) => await RestoreNetworkAsync());
+        _overflowMenu.Items.Add("Scan options…", null, (_, _) => ShowScanOptions());
+        _overflowMenu.Opening += (_, _) => restore.Enabled = _removeIps.Enabled;
+        _overflow.Click += (_, _) => _overflowMenu.Show(_overflow, new Point(_overflow.Width - _overflowMenu.Width, _overflow.Height));
 
-        // Right-click with several devices selected.
-        _multiMenu.Items.Add("Change IP addresses…", null, async (_, _) => await BatchCamerasAsync(clocks: false, SelectedDevices()));
-        _multiMenu.Items.Add("Sync time", null, async (_, _) => await BatchCamerasAsync(clocks: true, SelectedDevices()));
-        _multiMenu.Items.Add("Change password…", null, async (_, _) => await ChangePasswordSeveralAsync(SelectedDevices()));
-        _multiMenu.Items.Add("Restart…", null, async (_, _) => await RestartSeveralAsync(SelectedDevices()));
-        _multiMenu.Items.Add("New install helper…", null, (_, _) => NewInstall(SelectedDevices()));
-        _multiMenu.Items.Add("Save to the site", null, (_, _) => FileUnderSite(SelectedDevices()));
+        // Right-click on a ticked device: the same actions as the action bar, for every ticked device.
+        _multiMenu.Items.Add("Change IP addresses…", null, async (_, _) => await BatchCamerasAsync(clocks: false, TickedDevices()));
+        _multiMenu.Items.Add("Sync time", null, async (_, _) => await BatchCamerasAsync(clocks: true, TickedDevices()));
+        _multiMenu.Items.Add("Change password…", null, async (_, _) => await ChangePasswordSeveralAsync(TickedDevices()));
+        _multiMenu.Items.Add("Restart…", null, async (_, _) => await RestartSeveralAsync(TickedDevices()));
         _multiMenu.Items.Add(new ToolStripSeparator());
-        _multiMenu.Items.Add("Export…", null, (_, _) => Export(SelectedDevices()));
-        _multiMenu.Items.Add("Copy IP addresses", null, (_, _) => Ui.Copy(string.Join(Environment.NewLine, SelectedDevices().Select(d => d.Ip))));
+        _multiMenu.Items.Add("New install helper…", null, (_, _) => NewInstall(TickedDevices()));
+        _multiMenu.Items.Add("Save to the site", null, (_, _) => FileUnderSite(TickedDevices()));
+        _multiMenu.Items.Add("Export…", null, (_, _) => Export(TickedDevices()));
+        _multiMenu.Items.Add("Copy IP addresses", null, (_, _) => Ui.Copy(string.Join(Environment.NewLine, TickedDevices().Select(d => d.Ip))));
+    }
+
+    /// <summary>Scan ▾: the adapter and how to scan, in a small window under the button. Settings, not every-visit controls.</summary>
+    private void BuildScanOptions()
+    {
+        var f = new Form
+        {
+            FormBorderStyle = FormBorderStyle.FixedToolWindow, Text = "Scan options", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Font = Theme.Body, Padding = new Padding(16, 12, 16, 12), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, KeyPreview = true,
+        };
+        var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Fill };
+        void Row(string caption, params Control[] cs)
+        {
+            int r = grid.RowCount++;
+            grid.Controls.Add(new Label { Text = caption, AutoSize = true, Margin = new Padding(0, 9, 14, 3) }, 0, r);
+            var flow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+            flow.Controls.AddRange(cs);
+            grid.Controls.Add(flow, 1, r);
+        }
+        _adapters.Width = 380;
+        _refresh.MinimumSize = new Size(36, 32);
+        if (Theme.Icons != null) { _refresh.Font = Theme.Icons; _refresh.Text = "\uE72C"; } // Refresh icon
+        Row("Adapter", _adapters, _refresh);
+        Row("Listen for (s)", _listen);
+        Row("Stop when found", _find);
+        Row("", _safeMode);
+        Row("", _demo);
+        Row("Isolated mode", _isolation, _removeIps);
+        var done = new FluentButton { Text = "Done", Primary = true, MinimumSize = new Size(90, 32), Margin = new Padding(0, 12, 0, 0) };
+        done.Click += (_, _) => f.Hide();
+        int last = grid.RowCount++;
+        grid.Controls.Add(done, 1, last);
+        f.Controls.Add(grid);
+        f.FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; f.Hide(); } };
+        f.Deactivate += (_, _) => f.Hide();
+        f.KeyDown += (_, e) => { if (e.KeyCode is Keys.Escape or Keys.Enter && !_find.Focused) f.Hide(); };
+        f.VisibleChanged += (_, _) => { if (!f.Visible) ShowAdapterLabel(); };
+        _scanOptions = f;
+        _scanMore.Click += (_, _) => ShowScanOptions();
+        _adapterLabel.Click += (_, _) => ShowScanOptions();
+        _adapters.SelectedIndexChanged += (_, _) => ShowAdapterLabel();
+        _safeMode.CheckedChanged += (_, _) => ShowAdapterLabel();
+        _demo.CheckedChanged += (_, _) => ShowAdapterLabel();
+    }
+
+    private void ShowScanOptions()
+    {
+        if (_scanOptions is not { } f) return;
+        if (f.Visible) { f.Hide(); return; }
+        Theme.Apply(f);
+        var at = _scanMore.PointToScreen(new Point(_scanMore.Width, _scanMore.Height + 4));
+        f.Show(this);
+        f.Location = new Point(Math.Max(0, at.X - f.Width), at.Y);
+        f.Activate();
+    }
+
+    /// <summary>The status bar's adapter line: what Scan will use, in a few words (click it for the options).</summary>
+    private void ShowAdapterLabel()
+    {
+        string what = _demo.Checked && _demo.Visible ? "Demo site" : _adapters.SelectedItem is Adapter a ? a.Name : "No adapter";
+        _adapterLabel.Text = what + (_safeMode.Checked ? " · safe mode" : "") + (_find.Text.Trim().Length > 0 ? $" · find {_find.Text.Trim()}" : "");
+    }
+
+    // ------------------------------------------------------------------ ticks
+
+    private List<Device> TickedDevices() => _ticked.Where(i => i.ListView != null).Select(i => i.Tag).OfType<Device>().ToList();
+
+    private void ToggleTick(ListViewItem item)
+    {
+        if (!_ticked.Remove(item)) _ticked.Add(item);
+        if (item.ListView != null) _list.Invalidate(item.Bounds);
+        UpdateSelectionBar();
+    }
+
+    private void TickAllShown()
+    {
+        foreach (ListViewItem i in _list.Items) if (i.Tag is Device) _ticked.Add(i);
+        _list.Invalidate();
+        UpdateSelectionBar();
+    }
+
+    private void ClearTicks()
+    {
+        _ticked.Clear();
+        _list.Invalidate();
+        UpdateSelectionBar();
+    }
+
+    /// <summary>The dot before a device's name: its status at a glance.</summary>
+    private Color? DotColor(ListViewItem item)
+    {
+        if (item.Tag is DhcpClient) return Theme.Warn;
+        if (item.Tag is not Device d) return null;
+        if (d.ConflictingMacs.Count > 0) return Theme.Bad;
+        if (!_plain.TryGetValue(d, out var s)) return Theme.CardBorder;
+        return s.Level switch
+        {
+            StatusLevel.Problem => Theme.Bad,
+            StatusLevel.Attention => Theme.Warn,
+            StatusLevel.Good => Theme.Good,
+            _ => Theme.TextSecondary,
+        };
     }
 
     /// <summary>Right-click on a device: every action for it in one place.</summary>
@@ -504,9 +628,9 @@ internal sealed partial class MainForm : Form, IShell
         _menu.Items.Insert(1, copyMac);
         _menu.Opening += (_, e) =>
         {
-            if (_list.SelectedItems.Count > 1)
+            if (_ticked.Count > 1 && _list.SelectedItems.Count == 1 && _ticked.Contains(_list.SelectedItems[0]))
             {
-                // Several devices: the actions for all of them instead.
+                // Right-click on one of several ticked devices: the actions for all of them.
                 e.Cancel = true;
                 BeginInvoke(() => _multiMenu.Show(Cursor.Position));
                 return;
@@ -528,8 +652,6 @@ internal sealed partial class MainForm : Form, IShell
     private void UpdateDeviceCount()
     {
         int n = _rows.Count;
-        int shown = _list.Items.Count;
-        _devicesCount.Text = n == 0 ? "" : shown == n ? $"{n} found" : $"{shown} of {n} shown";
         bool any = n > 0;
         if (_list.Visible != any) { _list.Visible = any; _empty.Visible = !any; }
         UpdateFilterCounts();
@@ -584,6 +706,7 @@ internal sealed partial class MainForm : Form, IShell
         _list.Items.Clear();
         foreach (var item in _rows.Values) if (Shows(item)) _list.Items.Add(item);
         foreach (var item in keep) if (item.ListView != null) item.Selected = true;
+        _ticked.RemoveWhere(i => i.ListView == null); // never act on a device you cannot see
         _list.EndUpdate();
         UpdateDeviceCount();
         UpdateSelectionBar();
@@ -600,31 +723,40 @@ internal sealed partial class MainForm : Form, IShell
 
     // ------------------------------------------------------------------ several devices selected
 
-    private List<Device> SelectedDevices() => _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<Device>().ToList();
 
     private List<Device> ShownDevices() => _list.Items.Cast<ListViewItem>().Select(i => i.Tag).OfType<Device>().ToList();
 
     private void UpdateSelectionBar()
     {
-        int n = _list.SelectedItems.Count;
-        _selCount.Text = $"{n} selected";
-        bool show = n > 1;
+        _ticked.RemoveWhere(i => i.ListView == null && !_rows.ContainsValue(i));
+        int n = _ticked.Count;
+        _selCount.Text = $"{n} ticked";
+        _selCount.Margin = new Padding(4, 11, 14, 0);
+        bool show = n > 0;
         if (_selBar.Visible != show) _selBar.Visible = show;
+        if (_topRow != null && _topRow.Visible == show) _topRow.Visible = !show;
     }
 
     private void FitColumns()
     {
-        // Always leave room for the vertical scroll bar, so adding rows never brings up a horizontal one.
+        // Always leave room for the vertical scroll bar, so adding rows never brings up a horizontal one. Optional
+        // columns (make, MAC, ports) take no room until turned on under ⋯ → Columns.
         int width = _list.Width - SystemInformation.VerticalScrollBarWidth - 4;
-        if (width < 200 || _list.Columns.Count != ColumnShares.Length) return;
-        int used = 0;
-        for (int i = 0; i < ColumnShares.Length; i++)
-        {
-            int w = i == ColumnShares.Length - 1 ? width - used : width * ColumnShares[i].Share / 100;
-            _list.Columns[i].Width = Math.Max(40, w);
-            used += w;
-        }
+        if (width < 200 || _list.Columns.Count != Columns.Length) return;
+        bool Shown(int i) => !OptionalColumns.Contains(i) || _extraColumns.Contains(i);
+        int total = Enumerable.Range(0, Columns.Length).Where(Shown).Sum(i => Columns[i].Share);
+        for (int i = 0; i < Columns.Length; i++)
+            _list.Columns[i].Width = Shown(i) ? Math.Max(50, width * Columns[i].Share / total) : 0;
     }
+
+    /// <summary>Problems first, then what needs attention, then the rest (each by address).</summary>
+    private int Rank(ListViewItem item) => item.Tag switch
+    {
+        DhcpClient => 1,
+        Device d when d.ConflictingMacs.Count > 0 => 0,
+        Device d when _plain.TryGetValue(d, out var s) => s.Level switch { StatusLevel.Problem => 0, StatusLevel.Attention => 1, _ => 2 },
+        _ => 2,
+    };
 
     private void Wire()
     {
@@ -633,17 +765,19 @@ internal sealed partial class MainForm : Form, IShell
         _stop.Click += (_, _) => _cts?.Cancel();
         _find.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _scan.Enabled) { e.SuppressKeyPress = true; _scan.PerformClick(); } };
         _list.SelectedIndexChanged += (_, _) => { UpdateButtons(); UpdateSelectionBar(); };
-        // Click a device: open it full-page. A device with no IP: give it one. Ctrl-click / Shift-click picks several.
+        // Click a device: open it full-page. Its tick box (or Ctrl-click) ticks it instead. A device with no IP: give it one.
         _list.MouseClick += async (_, e) =>
         {
-            if (e.Button != MouseButtons.Left || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0 || _list.GetItemAt(e.X, e.Y) is not { } it) return;
+            if (e.Button != MouseButtons.Left || _list.GetItemAt(e.X, e.Y) is not { } it) return;
+            if (it.Tag is Device && (_list.TickHit(e.Location) || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0)) { ToggleTick(it); return; }
             if (it.Tag is Device d) ShowDeviceView(d);
             else if (it.Tag is DhcpClient { LeasedIp: null } c) await GiveAddressAsync(c);
         };
         _list.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter && Selected() is { } d) { e.SuppressKeyPress = true; ShowDeviceView(d); }
-            if (e.KeyCode == Keys.A && e.Control) { e.SuppressKeyPress = true; _list.BeginUpdate(); foreach (ListViewItem i in _list.Items) i.Selected = true; _list.EndUpdate(); }
+            if (e.KeyCode == Keys.A && e.Control) { e.SuppressKeyPress = true; TickAllShown(); }
+            if (e.KeyCode == Keys.Space && _list.FocusedItem is { Tag: Device } f) { e.SuppressKeyPress = true; ToggleTick(f); }
         };
         _filters.Selected += _ => ApplyFilter();
         _search.TextChanged += (_, _) => ApplyFilter();
@@ -653,8 +787,9 @@ internal sealed partial class MainForm : Form, IShell
             if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (_list.Items.Count > 0) { _list.Focus(); if (_list.SelectedItems.Count == 0) _list.Items[0].Selected = true; } }
         };
         _addIp.Click += async (_, _) => await AddByIpAsync();
-        _saved.Click += (_, _) => InventoryPage.ShowWindow(this, this);
-        _latest.LinkClicked += (_, _) => ShowPage(_activity);
+        _lastLine.Click += (_, _) => ShowPage(_activity);
+        _panel.OpenWebPageWith += async (_, https, external) => await OpenSelectedAsync(https, external);
+        _panel.DetailsRequested += d => new DeviceDetailsWindow(d, _profiles.GetValueOrDefault(ProfileKey(d)), this).Show(this);
         _panel.LogFor = d => string.Join(Environment.NewLine, _logLines.Where(l => DevicePanel.LogMentions(l, d)));
         _list.ShowItemToolTips = true;
         _list.ColumnClick += (_, e) => Sort(e.Column);
@@ -899,6 +1034,8 @@ internal sealed partial class MainForm : Form, IShell
         _panel.Tools = CreateDeviceTools();
         _list.Items.Clear();
         _rows.Clear();
+        _ticked.Clear();
+        UpdateSelectionBar();
         UpdateDeviceCount();
         SetScanning(true);
         _cts = new CancellationTokenSource();
@@ -1014,7 +1151,7 @@ internal sealed partial class MainForm : Form, IShell
             _rows[key] = item;
         }
         var profile = _profiles.GetValueOrDefault(ProfileKey(d));
-        item.SubItems[ColName].Text = profile?.FriendlyName is { Length: > 0 } fn ? $"★ {fn}" : d.Description;
+        item.SubItems[ColName].Text = profile?.FriendlyName is { Length: > 0 } fn ? fn : d.Description;
         item.SubItems[ColType].Text = d.ConflictingMacs.Count > 0 ? "IP CONFLICT" : d.CategoryText;
         item.SubItems[ColMaker].Text = d.Vendor ?? "";
         item.SubItems[ColMac].Text = d.Mac ?? "";
@@ -1044,9 +1181,10 @@ internal sealed partial class MainForm : Form, IShell
     private static void SetStatus(ListViewItem.ListViewSubItem cell, StatusLevel level, string text, string? tip)
     {
         cell.Text = text;
+        // Only what needs you is coloured; "all fine" stays quiet (the green dot already says so).
         cell.Tag = level switch
         {
-            StatusLevel.Good => Theme.Good,
+            StatusLevel.Good => Theme.TextSecondary,
             StatusLevel.Attention => Theme.Warn,
             StatusLevel.Problem => Theme.Bad,
             _ => Theme.TextSecondary,
@@ -1098,7 +1236,7 @@ internal sealed partial class MainForm : Form, IShell
         if (!ReferenceEquals(Selected(), d)) SelectRow(d);
         string name = _profiles.GetValueOrDefault(ProfileKey(d))?.FriendlyName is { Length: > 0 } fn ? fn
             : string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description;
-        _crumb.Text = $"Device Manager  ›  {name}";
+        _crumb.Text = (_site != null ? $"{_site.Name}  ›  " : "") + $"Device Manager  ›  {name}";
         _listView.Visible = false;
         _deviceView.Visible = true;
         _deviceView.BringToFront();
@@ -1713,6 +1851,8 @@ internal sealed partial class MainForm : Form, IShell
     {
         _scan.Enabled = !scanning;
         _stop.Enabled = scanning;
+        _scan.Visible = !scanning;
+        _stop.Visible = scanning;
         _adapters.Enabled = !scanning;
         _refresh.Enabled = !scanning;
         _safeMode.Enabled = !scanning;
@@ -1723,6 +1863,7 @@ internal sealed partial class MainForm : Form, IShell
         _progress.Visible = scanning;
         if (!scanning)
         {
+            if (_sortColumn < 0) { _list.ListViewItemSorter = new RowComparer(-1, Rank); _list.Sort(); }
             _panel.ScanFinished();
             if (_engine != null) _sweeper?.Check(_engine.Devices);
         }
@@ -1788,7 +1929,7 @@ internal sealed partial class MainForm : Form, IShell
         _log.AppendText(line + Environment.NewLine);
         _logLines.Add(line);
         if (_logLines.Count > 5000) _logLines.RemoveRange(0, 1000);
-        _latest.Text = message.Replace(Environment.NewLine, " ");
+        _lastLine.Text = message.Replace(Environment.NewLine, " ");
         _panel.LogAdded(line);
     }
 
@@ -1844,12 +1985,14 @@ internal sealed partial class MainForm : Form, IShell
             await Task.Delay(500);
             Snap(this, Path.Combine(folder, $"{theme}-3h-filter-problems.png"));
             _filters.Select(FilterCameras);
-            _list.BeginUpdate();
-            foreach (ListViewItem i in _list.Items) i.Selected = true;
-            _list.EndUpdate();
+            TickAllShown();
             await Task.Delay(500);
             Snap(this, Path.Combine(folder, $"{theme}-3i-several-selected.png"));
+            ClearTicks();
             _filters.Select(FilterAll);
+            ShowScanOptions();
+            await Task.Delay(500);
+            if (_scanOptions is { Visible: true } opts) { Snap(opts, Path.Combine(folder, $"{theme}-3j-scan-options.png")); opts.Hide(); }
             if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == "10.0.5.21") is { } again) SelectRow(again);
             await PingSelectedAsync();
             await Task.Delay(5000);
@@ -1927,15 +2070,22 @@ internal sealed partial class MainForm : Form, IShell
         f.TopMost = false;
     }
 
-    private sealed class RowComparer(int column) : System.Collections.IComparer
+    private sealed class RowComparer(int column, Func<ListViewItem, int>? rank = null) : System.Collections.IComparer
     {
         public int Compare(object? x, object? y)
         {
             var a = (ListViewItem)x!;
             var b = (ListViewItem)y!;
-            if (column == 0 && IPAddress.TryParse(a.Text, out var ia) && IPAddress.TryParse(b.Text, out var ib))
+            if (column >= 0) return ByColumn(a, b, column);
+            int r = rank != null ? rank(a).CompareTo(rank(b)) : 0;
+            return r != 0 ? r : ByColumn(a, b, 0);
+        }
+
+        private static int ByColumn(ListViewItem a, ListViewItem b, int col)
+        {
+            if (col == 0 && IPAddress.TryParse(a.Text, out var ia) && IPAddress.TryParse(b.Text, out var ib))
                 return Ipv4.ToUInt(ia).CompareTo(Ipv4.ToUInt(ib));
-            return string.Compare(a.SubItems[column].Text, b.SubItems[column].Text, StringComparison.OrdinalIgnoreCase);
+            return string.Compare(a.SubItems[col].Text, b.SubItems[col].Text, StringComparison.OrdinalIgnoreCase);
         }
     }
 }
