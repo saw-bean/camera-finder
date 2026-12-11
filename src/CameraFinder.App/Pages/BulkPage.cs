@@ -228,7 +228,13 @@ internal sealed class BulkPage : Page
                 catch (Exception ex) { r = new OnvifChangeResult(false, ex.Message); }
                 if (r.Ok && _op.Id == "password" && t.Login.User == user) _host.LoginChanged(d, new Credentials(user!, password!));
                 Set(row, r.Ok ? RowState.Done : RowState.Failed, r.Message);
-                _shell.Log($"{d.Ip}: {_op.Name.ToLowerInvariant()}: {r.Message}");
+                // Worded like the other tools, so the service report and the change history pick it up.
+                _shell.Log(_op.Id switch
+                {
+                    "clock" => $"{d.Ip}: set clock (to this laptop's time): {r.Message}",
+                    "restart" => $"{d.Ip}: restart: {r.Message}",
+                    _ => $"{d.Ip}: change password of \"{user}\": {r.Message}",
+                });
             }
         }
         finally

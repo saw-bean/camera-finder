@@ -212,6 +212,28 @@ internal sealed class ConfigureView : Panel
     private readonly FluentButton _openWebBtn = new() { Text = "Open web page", Primary = true, MinimumSize = new Size(140, 34) };
     private readonly FluentButton _compatBtn = new() { Text = "Open in compatibility mode", MinimumSize = new Size(200, 34) };
 
+    /// <summary>A device's change history, newest first (null: no history kept).</summary>
+    public Func<Device, IReadOnlyList<CameraFinder.Core.Data.DeviceChange>>? History { get; set; }
+    private readonly FluentCard _historyCard = new() { Dock = DockStyle.Right, Width = 290, Padding = new Padding(16, 14, 16, 14), Margin = new Padding(12, 0, 0, 0) };
+    private readonly Label _history = new() { AutoSize = true, MaximumSize = new Size(250, 0) };
+    private readonly System.Windows.Forms.Timer _historyTimer = new() { Interval = 3000 };
+    private string? _historyKey;
+
+    private void ShowHistory()
+    {
+        if (_target()?.Device is not { } d || History == null) { _history.Text = ""; return; }
+        IReadOnlyList<CameraFinder.Core.Data.DeviceChange> list;
+        try { list = History(d); } catch (Exception) { return; }
+        string key = d.Ip + "|" + string.Join("|", list.Select(c => c.Time.Ticks));
+        if (key == _historyKey) return;
+        _historyKey = key;
+        _history.Text = list.Count == 0 ? "No changes recorded for this device yet."
+            : string.Join("\n\n", list.Take(12).Select(c =>
+                $"{c.Text}\n{(c.Time.Date == DateTime.Today ? "Today " + c.Time.ToString("HH:mm") : c.Time.ToString("yyyy-MM-dd HH:mm"))}" +
+                (c.Technician is { Length: > 0 } t ? " · " + t : "") + (c.Ip != d.Ip.ToString() ? $" · at {c.Ip}" : "")));
+        _history.ForeColor = list.Count == 0 ? Theme.TextSecondary : Theme.Text;
+    }
+
     public ConfigureView(Func<CameraTarget?> target, Func<DeviceTools?> tools, Action<Device, IPAddress> moved, Action<Device> openWeb, Action<Device> openCompat)
     {
         _target = target;
@@ -274,6 +296,13 @@ internal sealed class ConfigureView : Panel
         right.Controls.Add(_head);
         Controls.Add(right);
         Controls.Add(_nav);
+        Controls.Add(_historyCard);
+        _historyCard.Controls.Add(new Label { Text = "Change history", AutoSize = true, Font = Theme.BodyStrong, Margin = new Padding(0, 0, 0, 6) });
+        _historyCard.Controls.Add(_history);
+        _historyCard.Controls.Add(new Label { Text = "Changes made with Camera Finder, on this laptop. Kept by the device's MAC address, so moving it to a new address keeps its history.",
+            AutoSize = true, MaximumSize = new Size(250, 0), Tag = "secondary", Font = Theme.Small, Margin = new Padding(0, 10, 0, 0) });
+        _historyTimer.Tick += (_, _) => { if (Visible) ShowHistory(); };
+        VisibleChanged += (_, _) => { if (Visible) { ShowHistory(); _historyTimer.Start(); } else _historyTimer.Stop(); };
 
         _nav.Selected += ShowSection;
         _body.Resize += (_, _) => FitForm();

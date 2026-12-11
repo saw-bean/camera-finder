@@ -155,11 +155,88 @@ internal sealed class StatusList : Control
         return (t, a);
     }
 
+    /// <summary>
+    /// The design's device page: one card per check (title, Good / Warning / Critical badge, what was found,
+    /// "Recommended:" what to do), two columns when there is room.
+    /// </summary>
+    public bool Cards { get; set; }
+
+    private const int CardGap = 14, CardPad = 16;
+    private int Columns => Cards && Width >= 620 ? 2 : 1;
+    private int CardW => (Width - (Columns - 1) * CardGap) / Columns;
+    private int CardTextW => Math.Max(60, CardW - 2 * CardPad);
+
+    private static bool ShowsAdvice(StatusItem it) => it.Advice is { Length: > 0 } && it.Level is StatusLevel.Problem or StatusLevel.Attention or StatusLevel.Info;
+
+    private int CardHeight(StatusItem it)
+    {
+        int h = CardPad + 24 + 6 + TextRenderer.MeasureText(it.Text, Theme.Body, new Size(CardTextW, 0), Wrap).Height;
+        if (ShowsAdvice(it)) h += 10 + 18 + TextRenderer.MeasureText(it.Advice!, Theme.Body, new Size(CardTextW, 0), Wrap).Height;
+        return h + CardPad;
+    }
+
+    private List<int> CardRows()
+    {
+        var rows = new List<int>();
+        for (int i = 0; i < _items.Count; i += Columns)
+            rows.Add(Enumerable.Range(i, Math.Min(Columns, _items.Count - i)).Max(k => CardHeight(_items[k])));
+        return rows;
+    }
+
     private void Fit()
     {
+        if (Cards) { Height = Math.Max(10, CardRows().Sum(h => h + CardGap)); return; }
         int h = 0;
         foreach (var it in _items) { var (t, a) = RowHeights(it); h += t + a + RowGap; }
         Height = Math.Max(10, h);
+    }
+
+    internal static (string Text, Theme.Tone Tone) Badge(StatusLevel l) => l switch
+    {
+        StatusLevel.Good => ("Good", Theme.Tone.Ok),
+        StatusLevel.Attention => ("Warning", Theme.Tone.Warn),
+        StatusLevel.Problem => ("Critical", Theme.Tone.Crit),
+        StatusLevel.Checking => ("Checking", Theme.Tone.Info),
+        _ => ("Info", Theme.Tone.Info),
+    };
+
+    private void PaintCards(Graphics g)
+    {
+        var rows = CardRows();
+        int y = 0;
+        for (int r = 0; r < rows.Count; r++)
+        {
+            for (int c = 0; c < Columns; c++)
+            {
+                int i = r * Columns + c;
+                if (i >= _items.Count) break;
+                var it = _items[i];
+                var box = new Rectangle(c * (CardW + CardGap), y, CardW - 1, rows[r] - 1);
+                using (var path = Theme.RoundedRect(box, 10))
+                {
+                    using var b = new SolidBrush(Theme.Card);
+                    g.FillPath(b, path);
+                    using var p = new Pen(it.Level == StatusLevel.Problem ? Theme.Blend(Theme.CardBorder, Theme.ToneDot(Theme.Tone.Crit), 0.45) : Theme.CardBorder);
+                    g.DrawPath(p, path);
+                }
+                var (label, tone) = Badge(it.Level);
+                int bw = TextRenderer.MeasureText(g, label, Theme.ChipFont).Width + 16;
+                Theme.DrawChip(g, label, new Point(box.Right - CardPad - bw, box.Y + CardPad), 22, tone);
+                TextRenderer.DrawText(g, it.Area, Theme.BodyStrong, new Rectangle(box.X + CardPad, box.Y + CardPad, box.Width - 2 * CardPad - bw - 8, 24), Theme.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                int ty = box.Y + CardPad + 30;
+                int th = TextRenderer.MeasureText(it.Text, Theme.Body, new Size(CardTextW, 0), Wrap).Height;
+                TextRenderer.DrawText(g, it.Text, Theme.Body, new Rectangle(box.X + CardPad, ty, CardTextW, th), Theme.Text, Wrap);
+                if (ShowsAdvice(it))
+                {
+                    ty += th + 10;
+                    TextRenderer.DrawText(g, "RECOMMENDED", Theme.Caption, new Rectangle(box.X + CardPad, ty, CardTextW, 16), Theme.Link, TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                    int ah = TextRenderer.MeasureText(it.Advice!, Theme.Body, new Size(CardTextW, 0), Wrap).Height;
+                    TextRenderer.DrawText(g, it.Advice, Theme.Body, new Rectangle(box.X + CardPad, ty + 18, CardTextW, ah), Theme.TextSecondary, Wrap);
+                }
+            }
+            y += rows[r] + CardGap;
+        }
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); Fit(); }
@@ -169,6 +246,7 @@ internal sealed class StatusList : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? Theme.Card);
+        if (Cards) { PaintCards(g); return; }
         int y = 0;
         bool fluent = Theme.Icons != null;
         using var icon = new Font(fluent ? Theme.Icons!.FontFamily : Font.FontFamily, 10F, fluent ? FontStyle.Regular : FontStyle.Bold);

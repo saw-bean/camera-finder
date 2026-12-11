@@ -886,6 +886,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
         _panel.StatusChanged += ReportStatus;
+        _panel.HistoryFor = d => _svc.Store.Changes(d.Mac, d.Ip.ToString());
         _panel.CompatibilityRequested += d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/");
         _sweeper = new StatusSweeper(() => _panel.Tools, ReportStatus);
         _removeIps.Click += async (_, _) => await RestoreNetworkAsync();
@@ -2031,6 +2032,19 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         if (_logLines.Count > 5000) _logLines.RemoveRange(0, 1000);
         _lastLine.Text = message.Replace(Environment.NewLine, " ");
         _panel.LogAdded(line);
+        if (ServiceReport.IsChange(line)) RecordChange(message);
+    }
+
+    /// <summary>A change made to a device goes in its change history (kept in the inventory, by its MAC).</summary>
+    private void RecordChange(string message)
+    {
+        int colon = message.IndexOf(": ", StringComparison.Ordinal);
+        if (colon <= 0 || !IPAddress.TryParse(message[..colon], out var ip) || _demo.Checked && DemoAvailable) return;
+        var device = _engine?.Devices.FirstOrDefault(d => d.Ip.Equals(ip));
+        string text = message[(colon + 2)..].Trim();
+        if (text.Length > 0) text = char.ToUpperInvariant(text[0]) + text[1..];
+        try { _svc.Store.RecordChange(device?.Mac, ip.ToString(), text, _svc.Settings.Technician, _site?.Id); }
+        catch (Exception ex) { _svc.Log.Error("Change history: " + ex.Message); }
     }
 
     /// <summary>
