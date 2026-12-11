@@ -34,7 +34,7 @@ internal sealed class SecurityPage : Page
         var export = Ui.Btn("Export findings");
         export.Click += (_, _) => Export();
         var rerun = Ui.Btn("Re-run audit", primary: true);
-        rerun.Click += (_, _) => { _shell.RecheckAll(); Refresh(); };
+        rerun.Click += (_, _) => { _shell.RecheckAll(); Reload(); };
         Buttons.AddRange(new Control[] { export, rerun });
 
         var banner = new Banner { Icon = "shield", Tone = Theme.Tone.Ok, Text = "Camera Finder only reads which services are open and how they are set up. It never guesses or tests passwords." };
@@ -70,10 +70,10 @@ internal sealed class SecurityPage : Page
         _ => Theme.Tone.Info,
     };
 
-    public override void Activated() => Refresh();
+    public override void Activated() => Reload();
 
     /// <summary>Runs the audit again on what is known now (after a scan or a check).</summary>
-    public void Refresh()
+    public void Reload()
     {
         var inputs = new List<AuditInput>();
         foreach (var d in _shell.ScannedDevices.ToList())

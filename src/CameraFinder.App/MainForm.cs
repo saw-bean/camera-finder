@@ -486,7 +486,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _nav.HelpClicked += () => TipsWindow.ShowFor(this);
         WireDashboard();
         _security.Changed += () => _nav.SetBadge("security", _security.FindingCount > 0 ? _security.FindingCount.ToString() : null, Theme.Tone.Warn);
-        _auditTimer.Tick += (_, _) => { if (_auditDirty) { _auditDirty = false; _security.Refresh(); } };
+        _auditTimer.Tick += (_, _) => { if (_auditDirty) { _auditDirty = false; _security.Reload(); } };
         _auditTimer.Start();
         WireTopBar();
 
