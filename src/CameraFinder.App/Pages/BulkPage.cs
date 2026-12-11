@@ -124,13 +124,13 @@ internal sealed class BulkPage : Page
         _cancel.Click += (_, _) => { _understood.Checked = false; _shell.ShowDevicesToTick(); };
 
         var right = new Panel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(16, 0, 0, 0) };
-        Layout.Stack(right, _ops, Layout.Gap(14), _confirm);
+        Lay.Stack(right, _ops, Lay.Gap(14), _confirm);
         var left = new Panel { Dock = DockStyle.Fill };
-        Layout.Stack(left, _job, Layout.Gap(14), Layout.ListCard(_list));
+        Lay.Stack(left, _job, Lay.Gap(14), Lay.ListCard(_list));
         var body = new Panel { Dock = DockStyle.Fill };
         body.Controls.Add(left);
         body.Controls.Add(right);
-        Layout.Stack(this, _steps, Layout.Gap(10), body);
+        Lay.Stack(this, _steps, Lay.Gap(10), body);
     }
 
     public override void Activated() { if (!_running) Prepare(); }

@@ -46,7 +46,7 @@ internal sealed class Banner : Control
 }
 
 /// <summary>Layout helpers for the design's pages: rows of equal tiles, a filter row with a note on the right.</summary>
-internal static class Layout
+internal static class Lay
 {
     /// <summary>Equal columns, a gap between them, no outer margin.</summary>
     public static TableLayoutPanel Columns(int height, params Control[] cs)

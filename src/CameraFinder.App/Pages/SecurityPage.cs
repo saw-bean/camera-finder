@@ -57,7 +57,7 @@ internal sealed class SecurityPage : Page
                 _shell.Select(dev);
         };
 
-        Layout.Stack(this, banner, Layout.Gap(16), Layout.Columns(104, _tiles), Layout.Gap(16), Layout.FilterRow(_filter, sorted), Layout.ListCard(_list));
+        Lay.Stack(this, banner, Lay.Gap(16), Lay.Columns(104, _tiles), Lay.Gap(16), Lay.FilterRow(_filter, sorted), Lay.ListCard(_list));
         _list.Parent!.Dock = DockStyle.Fill;
         _list.Parent.BringToFront();
     }

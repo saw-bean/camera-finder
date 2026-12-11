@@ -113,8 +113,8 @@ internal sealed class SitesPage : Page
                 && _shell.ScannedDevices.FirstOrDefault(d => d.Mac != null && string.Equals(d.Mac, p.Mac, StringComparison.OrdinalIgnoreCase)) is { } dev)
                 _shell.Select(dev);
         };
-        var devicesCard = Layout.ListCard(_devices);
-        Layout.Stack(_detail, head, grid, Layout.Gap(14), devicesCard);
+        var devicesCard = Lay.ListCard(_devices);
+        Lay.Stack(_detail, head, grid, Lay.Gap(14), devicesCard);
 
         var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 0, 0, 0) };
         right.Controls.Add(_detail);
@@ -122,7 +122,7 @@ internal sealed class SitesPage : Page
         var body = new Panel { Dock = DockStyle.Fill };
         body.Controls.Add(right);
         body.Controls.Add(listCard);
-        Layout.Stack(this, bannerHost, Layout.Gap(14), body);
+        Lay.Stack(this, bannerHost, Lay.Gap(14), body);
     }
 
     private static FluentCard InfoCard(string title, Control content)

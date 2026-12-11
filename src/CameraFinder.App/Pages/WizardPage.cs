@@ -114,8 +114,8 @@ internal sealed class WizardPage : Page
         actionRow.Controls.AddRange(new Control[] { _action, _actionNote });
         head.Controls.AddRange(new Control[] { _stepOf, _title, _what, actionRow });
         var stepCard = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 18, 22, 18) };
-        var listCard = Layout.ListCard(_list);
-        Layout.Stack(stepCard, head, listCard);
+        var listCard = Lay.ListCard(_list);
+        Lay.Stack(stepCard, head, listCard);
         var stepFrame = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(1) };
         stepFrame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         stepFrame.Controls.Add(stepCard, 0, 0);
@@ -126,7 +126,7 @@ internal sealed class WizardPage : Page
         var note = SideCard(null, new Label { AutoSize = true, MaximumSize = new Size(270, 0), Tag = "secondary",
             Text = "Progress is kept while Camera Finder is open. Every step uses the same tools as the Devices page, so you can also do a step there." });
         var side = new Panel { Dock = DockStyle.Right, Width = 320, Padding = new Padding(16, 0, 0, 0) };
-        Layout.Stack(side, why, Layout.Gap(12), soFar, Layout.Gap(12), note);
+        Lay.Stack(side, why, Lay.Gap(12), soFar, Lay.Gap(12), note);
         var body = new Panel { Dock = DockStyle.Fill };
         body.Controls.Add(stepFrame);
         body.Controls.Add(side);
@@ -140,10 +140,10 @@ internal sealed class WizardPage : Page
         foot.Controls.Add(_footer, 1, 0);
         foot.Controls.Add(_next, 2, 0);
 
-        var gapBottom = Layout.Gap(14);
+        var gapBottom = Lay.Gap(14);
         gapBottom.Dock = DockStyle.Bottom;
         Controls.Add(body);
-        Controls.Add(Layout.Gap(14));
+        Controls.Add(Lay.Gap(14));
         Controls.Add(_stepper);
         Controls.Add(gapBottom);
         Controls.Add(foot);

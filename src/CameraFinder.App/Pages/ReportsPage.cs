@@ -89,7 +89,7 @@ internal sealed class ReportsPage : Page
         settingsLink.LinkClicked += (_, _) => _shell.ShowSettings();
         var note = Card(null, settingsLink);
         var left = new Panel { Dock = DockStyle.Left, Width = 320, AutoScroll = true, Padding = new Padding(0, 0, 16, 0) };
-        Layout.Stack(left, details, Layout.Gap(14), sections, Layout.Gap(14), note);
+        Lay.Stack(left, details, Lay.Gap(14), sections, Lay.Gap(14), note);
 
         // Right: the report as the customer sees it.
         var paper = new FluentCard { Dock = DockStyle.Fill, RowCount = 1, Padding = new Padding(1) };
