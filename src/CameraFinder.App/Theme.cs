@@ -270,7 +270,7 @@ internal static class Theme
                 ll.BackColor = Color.Transparent;
                 break;
             case Label l:
-                l.ForeColor = l.Tag as string switch { "secondary" => TextSecondary, "muted" => Muted, _ => Text };
+                l.ForeColor = (l.Tag as string) switch { "secondary" => TextSecondary, "muted" => Muted, _ => Text };
                 l.BackColor = Color.Transparent;
                 break;
             case StatusStrip ss:
