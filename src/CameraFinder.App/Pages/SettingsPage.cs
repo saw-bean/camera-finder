@@ -97,6 +97,16 @@ internal sealed class SettingsPage : Page
             _shell.Log($"Forgot {keys.Count} saved login(s).");
             LoadLogins();
         };
+        var show = Ui.Btn("Show password…");
+        show.Click += async (_, _) =>
+        {
+            if (_logins.SelectedItems.Count != 1 || _logins.SelectedItems[0].Tag is not string key) { _shell.Log("Pick one saved login first."); return; }
+            if (!await VaultGate.UnlockAsync(this, "Show a saved password in Camera Finder")) return;
+            var c = _shell.Services.Logins.Get(key);
+            if (c == null) return;
+            if (MessageBox.Show(this, $"User: {c.User}\nPassword: {c.Password}\n\nCopy the password?", "Saved login", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                Ui.Copy(c.Password);
+        };
         var forgetAll = Ui.Btn("Forget all");
         forgetAll.Click += (_, _) =>
         {
@@ -143,8 +153,8 @@ internal sealed class SettingsPage : Page
             (left, Ui.Card("Scanning", false, scanning)),
             (left, Ui.Card("Logins and access", false, access)),
             (left, Ui.Card("Saved logins", false,
-                Ui.Text("Encrypted for your Windows user only (DPAPI). Passwords are never shown and never put in exports or reports.", secondary: true, maxWidth: 640),
-                Ui.Row(forget, forgetAll), _logins)),
+                Ui.Text("Encrypted for your Windows user only (DPAPI). A password is only shown after Windows Hello or your PIN, and never goes in exports or reports.", secondary: true, maxWidth: 640),
+                Ui.Row(show, forget, forgetAll), _logins)),
             (left, Ui.Card("Trusted device certificates", false,
                 Ui.Text("Certificates you chose to trust in the built-in browser, each only for that device address and that exact certificate.", secondary: true, maxWidth: 640),
                 Ui.Row(removeCert, clearHistory), _certs)),

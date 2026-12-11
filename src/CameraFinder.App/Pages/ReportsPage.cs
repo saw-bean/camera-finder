@@ -134,7 +134,7 @@ internal sealed class ReportsPage : Page
             Directory.CreateDirectory(PreviewFolder);
             var env = await CoreWebView2Environment.CreateAsync(null, PreviewFolder);
             await _view.EnsureCoreWebView2Async(env);
-            var s = _view!.CoreWebView2.Settings;
+            var s = _view!.CoreWebView2!.Settings;
             s.AreDevToolsEnabled = false;
             s.IsScriptEnabled = false;
             s.AreDefaultContextMenusEnabled = false;

@@ -92,7 +92,17 @@ internal sealed class SitesPage : Page
         head.Controls.Add(actions, 1, 0);
 
         var networkCard = InfoCard("Network information", _network);
+        var reveal = new LinkLabel { Text = "Unlock with Windows Hello or PIN to view", AutoSize = true, Margin = new Padding(0, 10, 0, 0) };
+        reveal.LinkClicked += async (_, _) =>
+        {
+            if (_picked is not { } site) return;
+            var login = _shell.Services.Logins.Get(CredentialStore.SiteLoginKey(site.Id));
+            if (login == null) { _shell.Log($"{site.Name} has no saved camera login."); return; }
+            if (!await VaultGate.UnlockAsync(this, $"Show the saved login of {site.Name}")) return;
+            MessageBox.Show(this, $"{site.Name}\n\nUser: {login.User}\nPassword: {login.Password}", "Site login", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         var credsCard = InfoCard("Device credentials", _credentials);
+        credsCard.Controls.Add(reveal);
         var notesCard = InfoCard("Technician notes", _notes);
         var visitsCard = InfoCard("Visits", _visits);
         var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };

@@ -218,6 +218,14 @@ internal sealed partial class MainForm
 
     public void ShowSettings() => _nav.Select("settings");
 
+    public void FilterDevices(string text)
+    {
+        _nav.Select("devices");
+        _filters.Select(FilterAll);
+        ShowList();
+        _topBar.SearchText.Text = text;
+    }
+
     // IBulkHost
 
     (IReadOnlyList<Device> Devices, bool Ticked) IBulkHost.BulkSelection()

@@ -185,3 +185,45 @@ static partial class Tests
         finally { await stop(); }
     }
 }
+
+static partial class Tests
+{
+    public static void TestCameraAids()
+    {
+        const int w = 64, h = 48;
+        var sharp = new byte[w * h];
+        var flat = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                sharp[y * w + x] = (byte)(((x / 4) + (y / 4)) % 2 == 0 ? 20 : 230);
+                flat[y * w + x] = (byte)(100 + x); // a smooth ramp: no edges
+            }
+        Assert.True(CameraFinder.Core.Health.CameraAids.Sharpness(sharp, w, h) > 10 * CameraFinder.Core.Health.CameraAids.Sharpness(flat, w, h) + 1, "edges are sharper than a ramp");
+        Assert.True(CameraFinder.Core.Health.CameraAids.Sharpness(new byte[10], 2, 5) == 0, "too small");
+        double ppm = CameraFinder.Core.Health.CameraAids.PixelsPerMetre(2688, 12, 90);
+        Assert.True(Math.Abs(ppm - 112) < 0.5 && CameraFinder.Core.Health.CameraAids.Purpose(ppm) == "Observation", $"{ppm}");
+        Assert.True(CameraFinder.Core.Health.CameraAids.Purpose(260) == "Identification" && CameraFinder.Core.Health.CameraAids.Purpose(130) == "Recognition", "purposes");
+        double angle = CameraFinder.Core.Health.CameraAids.AngleFromLens(2.8, 5.37);
+        Assert.True(angle > 87 && angle < 89, $"2.8 mm on 1/2.7\" is about 88°: {angle}");
+        var args = CameraFinder.Core.Health.ClipRecorder.Arguments("rtsp://10.0.5.21/live", 999, "clip.mp4");
+        Assert.True(args.Contains("copy") && args[args.IndexOf("-t") + 1] == "300" && args[^1] == "clip.mp4", string.Join(" ", args));
+    }
+}
+
+static partial class Tests
+{
+    public static void TestVendorApiParsing()
+    {
+        const string hik = "<?xml version=\"1.0\"?><DeviceInfo version=\"2.0\" xmlns=\"http://www.hikvision.com/ver20/XMLSchema\">" +
+            "<deviceName>Lobby</deviceName><model>DS-2CD2387G2-LU</model><serialNumber>DS-2CD2387G2-LU20230101AAWRJ12345678</serialNumber>" +
+            "<macAddress>44:a6:42:9c:01:12</macAddress><firmwareVersion>V5.7.12</firmwareVersion><firmwareReleasedDate>build 230215</firmwareReleasedDate></DeviceInfo>";
+        var h = CameraFinder.Core.Health.VendorApi.ParseHikvision(hik)!;
+        Assert.True(h.Model == "DS-2CD2387G2-LU" && h.Firmware == "V5.7.12 build 230215" && h.Name == "Lobby" && h.Serial!.EndsWith("5678"), $"{h}");
+        Assert.True(CameraFinder.Core.Health.VendorApi.ParseHikvision("<ResponseStatus/>") == null && CameraFinder.Core.Health.VendorApi.ParseHikvision("not xml") == null, "not device info");
+        var d = CameraFinder.Core.Health.VendorApi.ParseDahua("deviceType=IPC-HFW5442E-ZE\r\nserialNumber=7J0A5B2PAZ91C3E\r\n", "version=2.840.0000000.12.R, Build Date 2022-03-10\r\n", null)!;
+        Assert.True(d.Model == "IPC-HFW5442E-ZE" && d.Serial == "7J0A5B2PAZ91C3E" && d.Firmware!.StartsWith("2.840"), $"{d}");
+        Assert.True(CameraFinder.Core.Health.VendorApi.IsHikvision("Hangzhou Hikvision Digital Technology") && CameraFinder.Core.Health.VendorApi.IsDahua("Zhejiang Dahua Technology")
+                    && !CameraFinder.Core.Health.VendorApi.IsDahua("Axis"), "makers");
+    }
+}

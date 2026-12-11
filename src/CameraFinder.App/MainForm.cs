@@ -56,6 +56,8 @@ internal interface IShell
     /// <summary>The Devices page, to tick devices for Bulk operations.</summary>
     void ShowDevicesToTick();
     void ShowSettings();
+    /// <summary>The Devices page with this in its search box.</summary>
+    void FilterDevices(string text);
 }
 
 /// <summary>What the browser (and other pages) can do to a device.</summary>
@@ -2163,6 +2165,9 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
             _networkPage.ShowDiagnosis();
             await Task.Delay(1500);
             Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-diagnosis.png"));
+            _networkPage.ShowMap();
+            await Task.Delay(1200);
+            Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-map.png"));
             ShowPage(_discovery);
 
             WindowState = FormWindowState.Normal;
