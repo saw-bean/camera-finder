@@ -23,14 +23,20 @@ internal sealed partial class MainForm
     /// <summary>Bottom of the sidebar: the site being worked on, and isolated mode when it is on.</summary>
     private void UpdateFooter()
     {
-        _nav.Footer = string.Join("\n", new[] { _site != null ? "Site: " + _site.Name : null, _isoFooter.Length > 0 ? _isoFooter : null }.Where(x => x != null));
+        _nav.Footer = _isoFooter;
+        _nav.SiteName = _site?.Name ?? "No site picked";
+        _nav.SiteDetail = _site != null ? (_site.Address is { Length: > 0 } addr ? addr : "Customer site") : "Scan to recognize the site";
+        _nav.SiteRecognized = _site != null;
+        _nav.SiteState = _site == null ? null : _engine != null ? "Recognized" : "Picked";
         _nav.Invalidate();
+        _topBar.SetSite(_site?.Name ?? "No site", _site != null ? (CurrentNetwork() is { Ranges.Count: > 0 } net ? net.Ranges.First().ToString() : null) : null);
     }
 
     /// <summary>Makes a site the one being worked on (or none), and says so everywhere.</summary>
     public void SetSite(Site? site)
     {
         _site = site;
+        _reportSite = null;
         UpdateFooter();
         UpdateHeader();
         _sites.Reload();
@@ -117,10 +123,22 @@ internal sealed partial class MainForm
 
     // ------------------------------------------------------------------ service report
 
-    /// <summary>The service report for a site visit: the devices checked now (or, before a scan, the site's saved ones).</summary>
+    private Site? _reportSite;
+
+    /// <summary>The service report for a site visit: opens the Service reports page for that site.</summary>
     public void ShowReport(Site? site)
     {
-        site ??= _site;
+        _reportSite = site ?? _site;
+        _nav.Select("reports");
+    }
+
+    /// <summary>
+    /// What the report is made of: the devices checked now (or, before a scan, the site's saved ones), the changes from
+    /// the session log, the security audit, the network checks, and the company from Settings.
+    /// </summary>
+    private ReportInput ReportData()
+    {
+        var site = _reportSite ?? _site;
         var devices = new List<ReportDevice>();
         var shown = _rows.Values.Select(i => i.Tag).OfType<Device>().ToList();
         foreach (var d in shown)
@@ -135,21 +153,42 @@ internal sealed partial class MainForm
         if (devices.Count == 0 && site != null)
             foreach (var p in _svc.Store.SiteDevices(site.Id))
                 devices.Add(new ReportDevice(p.DisplayName, p.Ip, p.Mac, p.Category ?? "", p.Vendor, p.Model, StatusLevel.Info, "Not checked on this visit", null));
-        var input = new ReportInput
+        var settings = _svc.Settings;
+        return new ReportInput
         {
             SiteName = site?.Name ?? "This network",
             Address = site?.Address,
             Contact = site?.Contact,
-            Technician = _svc.Settings.Technician,
+            Technician = settings.Technician,
             Visit = LastScan ?? DateTime.Now,
             Devices = devices,
             Changes = ServiceReport.Changes(_logLines),
+            Security = shown.Count > 0 ? Audit() : null,
+            NetworkProblems = _netFindings.Where(f => f.Severity is Core.Diagnostics.Severity.Problem or Core.Diagnostics.Severity.Warning).Select(f => f.Title).ToList(),
+            Company = settings.CompanyName != null || settings.CompanyDetails != null || settings.CompanyLogo != null
+                ? new ReportCompany(settings.CompanyName, settings.CompanyDetails, LogoDataUrl(settings.CompanyLogo)) : null,
         };
-        ReportDialog.Show(this, input, technician =>
+    }
+
+    /// <summary>The logo as a data: URL (so the report is one self-contained file), or null.</summary>
+    private static string? LogoDataUrl(string? path)
+    {
+        try
         {
-            if (technician != _svc.Settings.Technician)
-                try { _svc.SaveSettings(_svc.Settings with { Technician = technician }); } catch (ArgumentException) { }
-        }, AppendLog);
+            if (path == null || !File.Exists(path) || new FileInfo(path).Length > 1_000_000) return null;
+            string mime = Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" ? "image/jpeg" : "image/png";
+            return $"data:{mime};base64,{Convert.ToBase64String(File.ReadAllBytes(path))}";
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>The security audit of the devices found, with what the health checks learned over ONVIF.</summary>
+    private AuditResult Audit()
+    {
+        var inputs = new List<AuditInput>();
+        foreach (var d in _engine?.Devices.ToList() ?? new List<Device>())
+            lock (d) inputs.Add(new AuditInput(NameOf(d), d.Ip.ToString(), d.Category, d.OpenPorts.ToArray(), d.Sources, d.Onvif));
+        return SecurityAudit.Run(inputs);
     }
 
     // ------------------------------------------------------------------ site files
@@ -274,8 +313,12 @@ internal sealed partial class MainForm
             MessageBox.Show(this, "Select the new cameras first (Ctrl-click them, or the Cameras filter and Ctrl+A).", "New install", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        NewInstallWindow.ShowFor(this, cams, new NewInstallSteps
-        {
+        NewInstallWindow.ShowFor(this, cams, StepsFor(cams));
+    }
+
+    /// <summary>What each new-install step does, for these cameras (the helper window and the wizard page).</summary>
+    private NewInstallSteps StepsFor(IReadOnlyList<Device> cams) => new()
+    {
             Addresses = () => BatchCamerasAsync(clocks: false, cams),
             Clocks = () => BatchCamerasAsync(clocks: true, cams),
             Passwords = () => ChangePasswordSeveralAsync(cams),
@@ -283,8 +326,7 @@ internal sealed partial class MainForm
             FileUnderSite = () => { FileUnderSite(cams); return Task.CompletedTask; },
             Report = () => { ShowReport(_site); return Task.CompletedTask; },
             SiteName = () => _site?.Name,
-        });
-    }
+    };
 
     /// <summary>Saves the cameras under the current site (asks for a site first if there is none).</summary>
     private void FileUnderSite(IReadOnlyList<Device> cams)
@@ -319,21 +361,5 @@ internal sealed partial class MainForm
         var saved = _svc.Store.Save(p with { SiteId = p.SiteId ?? _site?.Id });
         _profiles = LoadProfiles();
         if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == saved.Ip) is { } dev) UpsertRow(dev);
-    }
-
-    // ------------------------------------------------------------------ page header
-
-    private readonly Label _pageTitle = new() { AutoSize = true, Margin = Padding.Empty };
-    private readonly Label _pageSub = new() { AutoSize = true, Tag = "secondary", Margin = new Padding(1, 2, 0, 0) };
-
-    /// <summary>The title over every page, with one line on what it is for (and the site, where it matters).</summary>
-    private void UpdateHeader()
-    {
-        if (_nav.Current is not { } page) return;
-        _pageTitle.Text = page.Title;
-        string sub = page.Subtitle;
-        if (page == _discovery)
-            sub = _site != null ? $"The devices of {_site.Name}. Scan (F5), filter, pick several with Ctrl-click." : sub;
-        _pageSub.Text = sub;
     }
 }

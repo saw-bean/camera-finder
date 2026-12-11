@@ -27,10 +27,16 @@ internal sealed class SettingsPage : Page
     private readonly Label _service = Ui.Text("", secondary: true, maxWidth: 900);
 
     public override string Title => "Settings";
-    public override string Subtitle => "How Camera Finder scans, logs in and looks, and the logins it keeps.";
+    public override string Subtitle => "How Camera Finder scans, logs in and looks. Nothing here touches customer devices.";
     private readonly FluentListView _logins = Ui.Table(("Saved for", 45), ("User", 20), ("Kind", 35));
     private readonly TextBox _technician = new() { Width = 260, PlaceholderText = "Your name, for service reports" };
-    public override string Glyph => ""; // settings
+    private readonly TextBox _company = new() { Width = 260, PlaceholderText = "Company name" };
+    private readonly TextBox _companyDetails = new() { Width = 360, PlaceholderText = "Address · phone · licence number" };
+    private readonly PictureBox _logo = new() { Size = new Size(120, 48), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle };
+    private string? _logoPath;
+    private readonly RadioButton _dark = new() { Text = "Dark (default)", AutoSize = true }, _light = new() { Text = "Light", AutoSize = true },
+        _system = new() { Text = "Match Windows", AutoSize = true };
+    public override string Glyph => "settings";
 
     public SettingsPage(IShell shell)
     {
@@ -38,6 +44,7 @@ internal sealed class SettingsPage : Page
         _theme.Items.AddRange(new object[] { "system", "light", "dark" });
         var save = Ui.Btn("Save settings", primary: true);
         save.Click += (_, _) => Save();
+        Buttons.Add(save);
         var removeCert = Ui.Btn("Remove trust");
         removeCert.Click += (_, _) =>
         {
@@ -49,32 +56,37 @@ internal sealed class SettingsPage : Page
         var logs = Ui.Btn("Open log folder");
         logs.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppServices.LogDir); } catch { } };
 
-        var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top };
-        void Row(string label, params Control[] cs)
+        TableLayoutPanel Grid()
+        {
+            var g = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top };
+            g.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            g.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            return g;
+        }
+        void Row(TableLayoutPanel grid, string label, params Control[] cs)
         {
             int r = grid.RowCount++;
-            grid.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 8, 16, 4) }, 0, r);
+            grid.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 9, 16, 4) }, 0, r);
             var flow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
             foreach (var c in cs) { c.Margin = new Padding(0, 4, 10, 4); flow.Controls.Add(c); }
             grid.Controls.Add(flow, 1, r);
         }
-        Row("Theme (after restart)", _theme);
-        Row("Listen time (s)", _listen, _safe);
-        Row("Candidate ranges", _ranges, Ui.Text("Joined and swept on every scan, even if nothing was heard there (/22 or smaller).", secondary: true, maxWidth: 360));
-        Row("Ranges joined per scan", _maxRanges, _ping);
-        Row("Port timeout (ms)", _timeout, new Label { Text = "Devices at once", AutoSize = true }, _detail, new Label { Text = "ARP at once", AutoSize = true }, _sweep);
-        Row("Ports", _ports);
-        Row("SNMP", _snmp, new Label { Text = "Community", AutoSize = true }, _community);
-        Row("Logins", _reuse, Ui.Text("Off: a camera is only ever tried with the login saved for it. Logins are encrypted for your Windows user (DPAPI).", secondary: true, maxWidth: 420));
-        Row("Browser", _browser);
-        Row("Technician", _technician);
-        Row("Isolated mode", _consent);
 
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        scroll.Controls.Add(Ui.Card("Trusted device certificates", false,
-            Ui.Text("Certificates you chose to trust in the built-in browser. Each is trusted only for that device address and only while the device keeps that exact certificate.", secondary: true, maxWidth: 900),
-            Ui.Row(removeCert, clearHistory), _certs));
-        _certs.Height = 160;
+        // Left column: scanning, logins, saved logins, certificates.
+        var scanning = Grid();
+        Row(scanning, "Safe Mode", _safe);
+        Row(scanning, "Listen time (s)", _listen);
+        Row(scanning, "Extra ranges", _ranges, Ui.Text("Joined and swept on every scan, even if nothing was heard there (/22 or smaller).", secondary: true, maxWidth: 360));
+        Row(scanning, "Ranges per scan", _maxRanges, _ping);
+        Row(scanning, "Probe timeout (ms)", _timeout, new Label { Text = "Devices at once", AutoSize = true }, _detail, new Label { Text = "ARP at once", AutoSize = true }, _sweep);
+        Row(scanning, "Extra ports", _ports);
+        Row(scanning, "SNMP", _snmp, new Label { Text = "Community", AutoSize = true }, _community);
+        var access = Grid();
+        Row(access, "Logins", _reuse, Ui.Text("Off: a camera is only ever tried with the login saved for it. Passwords are never guessed.", secondary: true, maxWidth: 420));
+        Row(access, "Browser", _browser);
+        Row(access, "Isolated mode", _consent);
+
+        _certs.Height = 150;
         _certs.Dock = DockStyle.Top;
         var forget = Ui.Btn("Forget");
         forget.Click += (_, _) =>
@@ -85,6 +97,16 @@ internal sealed class SettingsPage : Page
             _shell.Log($"Forgot {keys.Count} saved login(s).");
             LoadLogins();
         };
+        var show = Ui.Btn("Show password…");
+        show.Click += async (_, _) =>
+        {
+            if (_logins.SelectedItems.Count != 1 || _logins.SelectedItems[0].Tag is not string key) { _shell.Log("Pick one saved login first."); return; }
+            if (!await VaultGate.UnlockAsync(this, "Show a saved password in Camera Finder")) return;
+            var c = _shell.Services.Logins.Get(key);
+            if (c == null) return;
+            if (MessageBox.Show(this, $"User: {c.User}\nPassword: {c.Password}\n\nCopy the password?", "Saved login", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                Ui.Copy(c.Password);
+        };
         var forgetAll = Ui.Btn("Forget all");
         forgetAll.Click += (_, _) =>
         {
@@ -94,23 +116,87 @@ internal sealed class SettingsPage : Page
             _shell.Log("Forgot every saved login.");
             LoadLogins();
         };
-        _logins.Height = 200;
+        _logins.Height = 190;
         _logins.Dock = DockStyle.Top;
-        _logins.EmptyText = "No saved logins. A login is saved when a device accepts it (Log in on the device's page), or for a site (Sites → Edit).";
-        scroll.Controls.Add(Ui.Card("Saved logins", false,
-            Ui.Text("Logins Camera Finder keeps, encrypted for your Windows user only (DPAPI). Passwords are never shown. Forget the ones you no longer need.", secondary: true, maxWidth: 900),
-            Ui.Row(forget, forgetAll), _logins));
+        _logins.EmptyText = "No saved logins. A login is saved when a device accepts it (Log in on the device's page), or for a site (Customer sites → Edit).";
+
+        var left = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 8, 0) };
+        // Right column: appearance, reports, shortcuts, about.
+        var appearance = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
+        foreach (var rb in new[] { _dark, _light, _system }) { rb.Margin = new Padding(0, 4, 24, 4); appearance.Controls.Add(rb); }
+        var chooseLogo = Ui.Btn("Choose logo…");
+        chooseLogo.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg", Title = "Your company's logo, for service reports" };
+            if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+            if (new FileInfo(dlg.FileName).Length > 1_000_000) { MessageBox.Show(this, "Pick a logo under 1 MB.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            _logoPath = dlg.FileName;
+            ShowLogo();
+        };
+        var clearLogo = Ui.Btn("Remove");
+        clearLogo.Click += (_, _) => { _logoPath = null; ShowLogo(); };
+        var reports = Grid();
+        Row(reports, "Technician", _technician);
+        Row(reports, "Company", _company);
+        Row(reports, "Details", _companyDetails);
+        Row(reports, "Logo", _logo, chooseLogo, clearLogo);
+        var shortcuts = Grid();
+        foreach (var (what, key) in new[] { ("Scan network", "F5"), ("Search", "Ctrl+F"), ("Tips", "F1"), ("Back to the list", "Esc / Backspace"), ("Tick a device", "Space"), ("Tick all shown", "Ctrl+A") })
+            Row(shortcuts, what, new Label { Text = key, AutoSize = true, Font = Theme.Mono, Tag = "secondary" });
         var help = Ui.Btn("Tips for the site (F1)");
         help.Click += (_, _) => { if (FindForm() is { } f) TipsWindow.ShowFor(f); };
-        scroll.Controls.Add(Ui.Card("Help, service and logs", false, _service, Ui.Row(help, logs)));
-        scroll.Controls.Add(Ui.Card("Scanning and security", false, grid, Ui.Row(save)));
-        Controls.Add(scroll);
+        var version = new Label { Text = $"Camera Finder {UpdateChecker.CurrentVersion.ToString(3)}", AutoSize = true, Font = Theme.BodyStrong };
+
+        var right = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 520, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(8, 0, 0, 0) };
+        var cards = new (FlowLayoutPanel Column, Control Card)[]
+        {
+            (left, Ui.Card("Scanning", false, scanning)),
+            (left, Ui.Card("Logins and access", false, access)),
+            (left, Ui.Card("Saved logins", false,
+                Ui.Text("Encrypted for your Windows user only (DPAPI). A password is only shown after Windows Hello or your PIN, and never goes in exports or reports.", secondary: true, maxWidth: 640),
+                Ui.Row(show, forget, forgetAll), _logins)),
+            (left, Ui.Card("Trusted device certificates", false,
+                Ui.Text("Certificates you chose to trust in the built-in browser, each only for that device address and that exact certificate.", secondary: true, maxWidth: 640),
+                Ui.Row(removeCert, clearHistory), _certs)),
+            (right, Ui.Card("Appearance", false, appearance, Ui.Text("The theme changes after a restart.", secondary: true))),
+            (right, Ui.Card("Service reports", false, reports)),
+            (right, Ui.Card("Keyboard shortcuts", false, shortcuts)),
+            (right, Ui.Card("About", false, version, _service, Ui.Row(help, logs))),
+        };
+        foreach (var (column, card) in cards)
+        {
+            card.Dock = DockStyle.None;
+            card.Margin = new Padding(0, 0, 0, 14);
+            column.Controls.Add(card);
+        }
+        void Fit(FlowLayoutPanel column)
+        {
+            int w = column.ClientSize.Width - column.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth;
+            foreach (Control c in column.Controls) c.MinimumSize = c.MaximumSize = new Size(Math.Max(300, w), 0);
+        }
+        left.Resize += (_, _) => Fit(left);
+        right.Resize += (_, _) => Fit(right);
+        Controls.Add(left);
+        Controls.Add(right);
+    }
+
+    private void ShowLogo()
+    {
+        var old = _logo.Image;
+        try { _logo.Image = _logoPath != null && File.Exists(_logoPath) ? Image.FromStream(new MemoryStream(File.ReadAllBytes(_logoPath))) : null; }
+        catch (Exception) { _logo.Image = null; }
+        old?.Dispose();
     }
 
     public override void Activated()
     {
         var s = _shell.Services.Settings;
         _theme.SelectedItem = s.Theme;
+        (s.Theme switch { "light" => _light, "system" => _system, _ => _dark }).Checked = true;
+        _company.Text = s.CompanyName ?? "";
+        _companyDetails.Text = s.CompanyDetails ?? "";
+        _logoPath = s.CompanyLogo;
+        ShowLogo();
         _listen.Value = Math.Clamp(s.ListenSeconds, 1, 600);
         _safe.Checked = s.SafeModeByDefault;
         _ranges.Text = string.Join(Environment.NewLine, s.CandidateRanges);
@@ -187,7 +273,10 @@ internal sealed class SettingsPage : Page
         }
         var s = _shell.Services.Settings with
         {
-            Theme = (string?)_theme.SelectedItem ?? "system",
+            Theme = _light.Checked ? "light" : _system.Checked ? "system" : "dark",
+            CompanyName = string.IsNullOrWhiteSpace(_company.Text) ? null : _company.Text.Trim(),
+            CompanyDetails = string.IsNullOrWhiteSpace(_companyDetails.Text) ? null : _companyDetails.Text.Trim(),
+            CompanyLogo = _logoPath,
             Technician = string.IsNullOrWhiteSpace(_technician.Text) ? null : _technician.Text.Trim(),
             ListenSeconds = (int)_listen.Value,
             SafeModeByDefault = _safe.Checked,
