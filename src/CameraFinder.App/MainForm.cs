@@ -47,6 +47,15 @@ internal interface IShell
     void ShowReport(CameraFinder.Core.Data.Site? site);
     void ExportSite(CameraFinder.Core.Data.Site site);
     void ImportSite();
+    void SetSite(CameraFinder.Core.Data.Site? site);
+
+    /// <summary>A device's name as the list shows it (its saved name, or what it calls itself).</summary>
+    string NameOf(Device device);
+    /// <summary>Checks every device found again (status, login, ONVIF).</summary>
+    void RecheckAll();
+    /// <summary>The Devices page, to tick devices for Bulk operations.</summary>
+    void ShowDevicesToTick();
+    void ShowSettings();
 }
 
 /// <summary>What the browser (and other pages) can do to a device.</summary>
@@ -61,7 +70,7 @@ internal enum DeviceTool
 /// Manager is the scan screen: pick the adapter, Scan, filter and search the device list, work on several devices at
 /// once; clicking a device opens its page (Overview, Live view, Configure, Health, Logs) in place of the list.
 /// </summary>
-internal sealed partial class MainForm : Form, IShell
+internal sealed partial class MainForm : Form, IShell, IBulkHost
 {
     // Buttons size themselves to their text (AutoSize) so nothing is cut off at 125% / 150% Windows scaling.
     private readonly ComboBox _adapters = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 3) };
@@ -140,6 +149,10 @@ internal sealed partial class MainForm : Form, IShell
     private readonly Sidebar _nav = new();
     private readonly TopBar _topBar = new();
     private readonly DashboardPage _dashboard;
+    private readonly SecurityPage _security;
+    private readonly BulkPage _bulk;
+    private readonly WizardPage _wizard;
+    private readonly ReportsPage _reports;
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Padding = new Padding(28, 0, 28, 20) };
     private readonly DiscoveryHostPage _discovery = new();
     private readonly SitesPage _sites;
@@ -166,6 +179,10 @@ internal sealed partial class MainForm : Form, IShell
             if (ico != null) Icon = new Icon(ico);
 
         _dashboard = new DashboardPage(DashboardInput);
+        _security = new SecurityPage(this);
+        _bulk = new BulkPage(this, this);
+        _wizard = new WizardPage(this, StepsFor);
+        _reports = new ReportsPage(this, ReportData);
         _sites = new SitesPage(this);
         _networkPage = new NetworkManagerPage(this);
         _browser = new BrowserPage(this);
@@ -443,7 +460,7 @@ internal sealed partial class MainForm : Form, IShell
         _progress.Visible = false;
 
         // Sidebar: Discover (what is on the network), Act (work on devices), Records (sites, the log, settings).
-        foreach (var p in new Page[] { _dashboard, _discovery, _networkPage, _browser, _sites, _activity, _settings })
+        foreach (var p in new Page[] { _dashboard, _discovery, _networkPage, _security, _bulk, _wizard, _browser, _reports, _sites, _activity, _settings })
         {
             p.Visible = false;
             _host.Controls.Add(p);
@@ -455,15 +472,22 @@ internal sealed partial class MainForm : Form, IShell
         _nav.Add("recorders", "Recorders", "recorders", "Discover", _discovery);
         _nav.Add("network", "Network", "network", "Discover", _networkPage);
         _nav.Add("problems", "Problems", "problems", "Discover", _discovery);
+        _nav.Add("security", "Security Audit", "security", "Act", _security);
+        _nav.Add("bulk", "Bulk Operations", "bulk", "Act", _bulk);
+        _nav.Add("wizard", "Installation Wizard", "wizard", "Act", _wizard);
         _nav.Add("web", "Web pages", "web", "Act", _browser);
-        _nav.Add("sites", "Customer sites", "sites", "Records", _sites);
-        _nav.Add("activity", "Activity", "activity", "Records", _activity);
+        _nav.Add("reports", "Service Reports", "reports", "Records", _reports);
+        _nav.Add("sites", "Customer Sites", "sites", "Records", _sites);
+        _nav.AddHidden("activity", _activity);
         _nav.Add("settings", "Settings", "settings", "Records", _settings);
         _nav.Version = "v" + UpdateChecker.CurrentVersion.ToString(3);
         _nav.ItemSelected += OnNavItem;
         _nav.SiteClicked += () => ShowSiteMenu(_nav, new Point(16, _nav.Height - 150));
         _nav.HelpClicked += () => TipsWindow.ShowFor(this);
         WireDashboard();
+        _security.Changed += () => _nav.SetBadge("security", _security.FindingCount > 0 ? _security.FindingCount.ToString() : null, Theme.Tone.Warn);
+        _auditTimer.Tick += (_, _) => { if (_auditDirty) { _auditDirty = false; _security.Refresh(); } };
+        _auditTimer.Start();
         WireTopBar();
 
         // The same header over every page: its title, one line on what it is for, and its buttons on the right.
@@ -1264,6 +1288,7 @@ internal sealed partial class MainForm : Form, IShell
     {
         if (InvokeRequired) { try { BeginInvoke(() => ReportStatus(d, s)); } catch (InvalidOperationException) { } return; }
         _plain[d] = s;
+        _auditDirty = true;
         if (_rows.TryGetValue(d.Ip.ToString(), out var item) && ReferenceEquals(item.Tag, d))
         {
             SetStatus(item.SubItems[ColStatus], s.Level, PlainStatus.Short(s), s.Headline + (s.Advice != null ? "\n→ " + s.Advice : ""));
@@ -2114,10 +2139,10 @@ internal sealed partial class MainForm : Form, IShell
 
             // Every page of the sidebar.
             int n = 10;
-            foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings })
+            foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings, _security, _bulk, _wizard, _reports })
             {
                 ShowPage(page);
-                await Task.Delay(page == _browser ? 3000 : 1200);
+                await Task.Delay(page == _browser || page == _reports ? 3000 : 1200);
                 Snap(this, Path.Combine(folder, $"{theme}-{n++}-{page.Title.ToLowerInvariant().Replace(' ', '-')}.png"));
             }
             ShowPage(_networkPage);

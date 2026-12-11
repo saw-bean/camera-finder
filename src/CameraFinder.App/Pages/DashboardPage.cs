@@ -284,7 +284,7 @@ internal sealed class DashboardPage : Page
     }
 
     /// <summary>One number: caption, value (and "/ total"), and a line under it.</summary>
-    private sealed class StatTile : PaintCard
+    internal sealed class StatTile : PaintCard
     {
         private string _caption = "", _value = "", _sub = "";
         private string? _of;
@@ -292,12 +292,13 @@ internal sealed class DashboardPage : Page
 
         public StatTile() { Cursor = Cursors.Hand; }
 
-        public void Set(string caption, string value, string? of, string sub, Theme.Tone? subTone, bool highlight = false, Theme.Tone? numberTone = null)
+        public void Set(string caption, string value, string? of, string sub, Theme.Tone? subTone, bool highlight = false, Theme.Tone? numberTone = null, Theme.Tone? border = null)
         {
-            if (_caption == caption && _value == value && _of == of && _sub == sub && _subTone == subTone && _numberTone == (highlight ? Theme.Tone.Crit : numberTone)) return;
+            if (_caption == caption && _value == value && _of == of && _sub == sub && _subTone == subTone && _numberTone == (highlight ? Theme.Tone.Crit : numberTone) && border == null) return;
             _caption = caption; _value = value; _of = of; _sub = sub; _subTone = subTone;
             _numberTone = highlight ? Theme.Tone.Crit : numberTone;
-            Border = highlight ? Theme.Blend(Theme.CardBorder, Theme.ToneDot(Theme.Tone.Crit), 0.55) : Color.Empty;
+            var edge = border ?? (highlight ? Theme.Tone.Crit : null);
+            Border = edge is { } t ? Theme.Blend(Theme.CardBorder, Theme.ToneDot(t), 0.55) : Color.Empty;
             Invalidate();
         }
 

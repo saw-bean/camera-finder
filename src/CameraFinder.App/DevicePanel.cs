@@ -741,7 +741,11 @@ internal sealed class DevicePanel : Panel
             var result = await Task.Run(() => check.RunAsync(d, reach.Source, options, progress, ct), ct);
             if (ct.IsCancellationRequested) return;
             _snapshot = result.Snapshot;
-            if (_snapshot.Onvif?.Firmware is { Length: > 0 } fw) lock (d) d.Firmware = fw;
+            lock (d)
+            {
+                if (_snapshot.Onvif?.Firmware is { Length: > 0 } fw) d.Firmware = fw;
+                if (_snapshot.Onvif is { Answered: true } onvif) d.Onvif = onvif;
+            }
             _snapshot.NotChecked.RemoveAll(n => n.StartsWith("Video stream not checked"));
             _snapshot.Port = _portReport;
             ShowPath(_snapshot.Path);

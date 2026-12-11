@@ -627,11 +627,18 @@ internal sealed class FluentListView : ListView
     public HashSet<int> MutedColumns { get; set; } = new();
     /// <summary>Columns in the monospaced font (IP and MAC addresses).</summary>
     public HashSet<int> MonoColumns { get; set; } = new();
+    /// <summary>Columns whose text wraps onto up to three lines (give the list taller rows).</summary>
+    public HashSet<int> WrapColumns { get; set; } = new();
     /// <summary>Columns in bold (the device's name).</summary>
     public HashSet<int> StrongColumns { get; set; } = new();
     /// <summary>A column drawn as a coloured chip ("● Online", "● Weak link"), and what the chip says for a row.</summary>
     public int ChipColumn { get; set; } = -1;
     public Func<ListViewItem, (string Text, Theme.Tone Tone, bool Dot)?>? Chip { get; set; }
+    /// <summary>Draw the cell's text after the chip (a result: "Done  Verified at the new address").</summary>
+    public bool ChipWithText { get; set; }
+    /// <summary>A column drawn by the page (a progress bar).</summary>
+    public int ProgressColumn { get; set; } = -1;
+    public Action<Graphics, ListViewItem, Rectangle>? DrawProgress { get; set; }
 
     private const int TickBox = 16, TickLead = 8, DotSize = 8;
 
@@ -683,16 +690,37 @@ internal sealed class FluentListView : ListView
         if (!e.Item.UseItemStyleForSubItems && e.SubItem.Tag is Color own) color = own; // e.g. the Status column
         var r = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height);
         if (e.ColumnIndex == TickColumn) DrawLead(e.Graphics, e.Item, e.Bounds, ref r);
+        if (e.ColumnIndex == ProgressColumn && DrawProgress != null) { DrawProgress(e.Graphics, e.Item, r); return; }
         if (e.ColumnIndex == ChipColumn && Chip?.Invoke(e.Item) is { } chip)
         {
             var old = e.Graphics.Clip;
             e.Graphics.SetClip(r);
-            Theme.DrawChip(e.Graphics, chip.Text, new Point(r.X, r.Y + (r.Height - 22) / 2), 22, chip.Tone, chip.Dot);
+            int cw = Theme.DrawChip(e.Graphics, chip.Text, new Point(r.X, r.Y + (r.Height - 22) / 2), 22, chip.Tone, chip.Dot);
             e.Graphics.Clip = old;
-            return;
+            if (!ChipWithText) return;
+            r = new Rectangle(r.X + cw + 10, r.Y, Math.Max(0, r.Width - cw - 10), r.Height);
         }
         var font = MonoColumns.Contains(e.ColumnIndex) ? Theme.Mono : highlight || StrongColumns.Contains(e.ColumnIndex) ? Theme.BodyStrong : Font;
-        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, font, r, color,
+        string text = e.SubItem.Text;
+        if (WrapColumns.Contains(e.ColumnIndex) || text.Contains('\n'))
+        {
+            // Up to two lines, centred in the row: wrapped text, or "name\naddress" with the second line small and mono.
+            var flags = TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
+            int nl = text.IndexOf('\n');
+            if (nl >= 0 && !WrapColumns.Contains(e.ColumnIndex))
+            {
+                string first = text[..nl], second = text[(nl + 1)..];
+                int h1 = font.Height, h2 = Theme.Mono.Height, top = r.Y + (r.Height - h1 - h2) / 2;
+                TextRenderer.DrawText(e.Graphics, first, font, new Rectangle(r.X, top, r.Width, h1), color, flags | TextFormatFlags.SingleLine);
+                TextRenderer.DrawText(e.Graphics, second, Theme.Mono, new Rectangle(r.X, top + h1, r.Width, h2), Theme.TextSecondary, flags | TextFormatFlags.SingleLine);
+                return;
+            }
+            var size = TextRenderer.MeasureText(e.Graphics, text, font, new Size(r.Width, int.MaxValue), flags);
+            int hh = Math.Min(size.Height, Math.Min(r.Height - 4, font.Height * 3));
+            TextRenderer.DrawText(e.Graphics, text, font, new Rectangle(r.X, r.Y + (r.Height - hh) / 2, r.Width, hh), color, flags);
+            return;
+        }
+        TextRenderer.DrawText(e.Graphics, text, font, r, color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }

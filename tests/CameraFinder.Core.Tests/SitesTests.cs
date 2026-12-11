@@ -114,6 +114,11 @@ static partial class Tests
         Assert.True(html.Contains("Northgate &lt;Mall&gt;") && !html.Contains("<Mall>"), "text is escaped");
         Assert.True(html.Contains("Re-terminate the cable.") && html.Contains("Replaced patch cable") && html.Contains("10.0.5.101"), "content in the report");
         Assert.True(html.IndexOf("10.0.5.9<", StringComparison.Ordinal) < html.LastIndexOf("10.0.5.101<", StringComparison.Ordinal), "devices sorted by address");
+        var audit = SecurityAudit.Run(new[] { new AuditInput("NVR", "10.0.5.2", DeviceCategory.Recorder, new[] { 23, 80 }, DiscoverySource.None, null) });
+        string full = ServiceReport.Html(input with { Security = audit, Company = new ReportCompany("Acme <Security>", "1 Main St", "javascript:alert(1)"), PreparedFor = "R. Laine" });
+        Assert.True(full.Contains("Telnet enabled") && full.Contains("Acme &lt;Security&gt;") && !full.Contains("javascript:") && full.Contains("R. Laine"), "security, company, prepared for");
+        string lean = ServiceReport.Html(input with { Sections = new ReportSections { Inventory = false, SignOff = false } });
+        Assert.True(!lean.Contains("10.0.5.9<") && !lean.Contains("Customer signature") && ServiceReport.Number(input).StartsWith("SR-"), "sections can be left out");
         string text = ServiceReport.Text(input);
         Assert.True(text.Contains("2 devices checked, 1 with a problem") && text.Contains("-> Re-terminate"), text);
     }
@@ -131,6 +136,24 @@ static partial class Tests
         var https = new OnvifReport { Answered = true };
         https.Protocols["HTTPS"] = (true, 443);
         Assert.True(SecurityCheck.Run(new[] { 80 }, DiscoverySource.None, https).Count == 0, "HTTPS turned on (ONVIF says so) counts");
+    }
+
+    public static void TestSecurityAudit()
+    {
+        var open = new OnvifReport { Answered = true, OpenWithoutLogin = true };
+        var devices = new[]
+        {
+            new AuditInput("Lobby", "10.0.0.11", DeviceCategory.Camera, new[] { 80, 554 }, DiscoverySource.Onvif, open),
+            new AuditInput("Door", "10.0.0.12", DeviceCategory.Camera, new[] { 80, 554 }, DiscoverySource.Onvif, null),
+            new AuditInput("NVR", "10.0.0.20", DeviceCategory.Recorder, new[] { 21, 23, 80, 443 }, DiscoverySource.Ssdp, null),
+        };
+        var r = SecurityAudit.Run(devices);
+        Assert.True(r.Findings.Select(f => f.Code).SequenceEqual(new[] { "onvif-open", "ftp", "telnet", "no-https", "upnp" }), string.Join(",", r.Findings.Select(f => f.Code)));
+        var https = r.Findings.Single(f => f.Code == "no-https");
+        Assert.True(https.Devices.Count == 2 && https.AffectedText == "Lobby +1 more" && https.AffectedDetail == "2 devices", https.AffectedText);
+        Assert.True(r.OverallRisk == "High" && r.Count(AuditSeverity.High) == 2 && r.DevicesAudited == 3 && r.DevicesAskedOverOnvif == 1, r.OverallRisk);
+        Assert.True(SecurityAudit.Csv(r).Split('\n').Length == 1 + 6 + 1, SecurityAudit.Csv(r));
+        Assert.True(SecurityAudit.Run(new[] { new AuditInput("Cam", "10.0.0.5", DeviceCategory.Camera, new[] { 443 }, DiscoverySource.None, null) }).OverallRisk == "Low", "clean");
     }
 
     public static async Task TestOnvifChangePassword()

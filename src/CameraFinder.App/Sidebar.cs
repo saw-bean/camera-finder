@@ -21,6 +21,9 @@ internal sealed class Sidebar : Control
     }
 
     private readonly List<Item> _items = new();
+    /// <summary>Pages with no entry of their own (opened from elsewhere): selecting one leaves no entry highlighted.</summary>
+    private readonly List<Item> _hidden = new();
+    private IEnumerable<Item> All => _items.Concat(_hidden);
     private readonly ToolTip _tip = new();
     private int _hover = -1;
     private bool _hoverSite, _hoverHelp, _compact;
@@ -28,7 +31,7 @@ internal sealed class Sidebar : Control
     private Rectangle _siteBox, _helpBox;
 
     public string? CurrentId { get; private set; }
-    public Page? Current => _items.FirstOrDefault(i => i.Id == CurrentId)?.Page;
+    public Page? Current => All.FirstOrDefault(i => i.Id == CurrentId)?.Page;
     /// <summary>An entry was chosen (by click, keyboard or <see cref="Select(string)"/>).</summary>
     public event Action<Item>? ItemSelected;
     public event Action? SiteClicked;
@@ -66,9 +69,12 @@ internal sealed class Sidebar : Control
         return item;
     }
 
+    /// <summary>A page reached from elsewhere (a link, a menu), with no entry in the sidebar.</summary>
+    public void AddHidden(string id, Page page) => _hidden.Add(new Item { Id = id, Label = id, Icon = "", Group = "", Page = page });
+
     public void SetBadge(string id, string? badge, Theme.Tone? tone = null)
     {
-        var item = _items.FirstOrDefault(i => i.Id == id);
+        var item = All.FirstOrDefault(i => i.Id == id);
         if (item == null || item.Badge == badge && item.BadgeTone == tone) return;
         item.Badge = badge;
         item.BadgeTone = tone;
@@ -77,7 +83,7 @@ internal sealed class Sidebar : Control
 
     public void Select(string id)
     {
-        var item = _items.FirstOrDefault(i => i.Id == id);
+        var item = All.FirstOrDefault(i => i.Id == id);
         if (item == null) return;
         CurrentId = id;
         Invalidate();
@@ -95,7 +101,7 @@ internal sealed class Sidebar : Control
     /// <summary>Selects the first entry that opens this page.</summary>
     public void Select(Page p)
     {
-        if (_items.FirstOrDefault(i => i.Page == p) is { } item) Select(item.Id);
+        if (All.FirstOrDefault(i => i.Page == p) is { } item) Select(item.Id);
     }
 
     private Rectangle Box(int i)
@@ -242,6 +248,8 @@ internal sealed class Sidebar : Control
         }
         int cardH = 94;
         _siteBox = new Rectangle(Pad, bottom - cardH, Width - 2 * Pad, cardH);
+        // Not enough room under the entries (a short window): leave the site card out; the top bar shows the site.
+        if (_items.Count > 0 && _siteBox.Top < Box(_items.Count - 1).Bottom + 8) { _siteBox = Rectangle.Empty; return; }
         using (var path = Theme.RoundedRect(_siteBox, 9))
         {
             using var b = new SolidBrush(_hoverSite ? hoverBack : Theme.Dark ? Color.FromArgb(0x1D, 0x25, 0x31) : Theme.Card);

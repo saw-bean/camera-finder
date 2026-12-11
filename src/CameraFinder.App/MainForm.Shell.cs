@@ -15,6 +15,8 @@ namespace CameraFinder.App;
 internal sealed partial class MainForm
 {
     private DateTime? _scanStarted;
+    private bool _auditDirty;
+    private readonly System.Windows.Forms.Timer _auditTimer = new() { Interval = 3000 };
     private TimeSpan? _scanTook;
     private IReadOnlyList<Finding> _netFindings = Array.Empty<Finding>();
 
@@ -191,6 +193,57 @@ internal sealed partial class MainForm
         return t.Length > 34 ? t[..33].TrimEnd() + "…" : t;
     }
 
+    // ------------------------------------------------------------------ for the pages
+
+    public string NameOf(Device d)
+    {
+        string? saved = _profiles.GetValueOrDefault(ProfileKey(d))?.FriendlyName;
+        if (saved is { Length: > 0 }) return saved;
+        lock (d) return string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description;
+    }
+
+    public void RecheckAll()
+    {
+        if (_engine == null) { AppendLog("Run a scan first."); return; }
+        _sweeper?.Check(_engine.Devices);
+        AppendLog("Checking every device again.");
+    }
+
+    public void ShowDevicesToTick()
+    {
+        _nav.Select("devices");
+        ShowList();
+        if (_ticked.Count == 0) AppendLog("Tick devices (their box, or Ctrl-click), then go back to Bulk operations.");
+    }
+
+    public void ShowSettings() => _nav.Select("settings");
+
+    // IBulkHost
+
+    (IReadOnlyList<Device> Devices, bool Ticked) IBulkHost.BulkSelection()
+    {
+        var ticked = TickedDevices();
+        return ticked.Count > 0 ? (ticked, true) : (_engine?.Devices.ToList() ?? new List<Device>(), false);
+    }
+
+    (Credentials? Login, System.Net.IPAddress? Source, int Port)? IBulkHost.OnvifTarget(Device d)
+    {
+        if (_engine == null || _panel.Tools is not { } tools) return null;
+        int port;
+        lock (d) port = HealthCheck.OnvifPort(d.OpenPorts.ToList());
+        return (DevicePanel.PickLogin(d, tools, LoginService.Onvif), tools.SourceFor(d.Ip), port);
+    }
+
+    void IBulkHost.LoginChanged(Device d, Credentials login)
+    {
+        if (_panel.Tools is { } tools) DevicePanel.SaveChangedLogin(d, tools, login);
+    }
+
+    Task IBulkHost.SequentialAddressesAsync(IReadOnlyList<Device> devices) => BatchCamerasAsync(clocks: false, devices);
+
+    void IBulkHost.NameDevices(IReadOnlyList<Device> devices) =>
+        NameCamerasDialog.Show(this, devices, d => _profiles.GetValueOrDefault(ProfileKey(d)), SaveProfileQuietly);
+
     // ------------------------------------------------------------------ Dashboard
 
     private void WireDashboard()
@@ -215,7 +268,7 @@ internal sealed partial class MainForm
                 case "Problems": _nav.Select("problems"); break;
                 case "Network": _nav.Select("network"); _networkPage.ShowDiagnosis(); break;
                 case "Unknown": _nav.Select("devices"); _filters.Select(FilterUnknown); break;
-                case "Security": _nav.Select("problems"); break;
+                case "Security": _nav.Select("security"); break;
                 default: _nav.Select("devices"); _filters.Select(FilterAll); break;
             }
         };
@@ -235,6 +288,7 @@ internal sealed partial class MainForm
             string? maker;
             int[] ports;
             DiscoverySource sources;
+            OnvifReport? onvif;
             lock (d)
             {
                 name = _profiles.GetValueOrDefault(ProfileKey(d))?.FriendlyName is { Length: > 0 } fn ? fn
@@ -243,10 +297,11 @@ internal sealed partial class MainForm
                 maker = d.Vendor;
                 ports = d.OpenPorts.ToArray();
                 sources = d.Sources;
+                onvif = d.Onvif;
             }
             rows.Add(new DashDevice(d, name, type, maker, _plain.GetValueOrDefault(d), d.UnreachableReason == null));
             // What the scan itself saw (open ports, how it answered). The device page checks more once it is opened.
-            foreach (var f in SecurityCheck.Run(ports, sources, null))
+            foreach (var f in SecurityCheck.Run(ports, sources, onvif))
                 if (f.Level == StatusLevel.Attention) secAttention++; else secInfo++;
         }
         var subnet = _scanAdapter is { Addresses.Count: > 0 } sa ? sa.Subnets.First().ToString() : null;
