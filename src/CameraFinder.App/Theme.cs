@@ -31,6 +31,81 @@ internal static class Theme
     public static Color Good { get; private set; }         // status colours, readable on both themes
     public static Color Bad { get; private set; }
     public static Color Warn { get; private set; }
+    // The design's extra surfaces and tones.
+    public static Color Input { get; private set; }        // text boxes, drop-downs
+    public static Color TableHeader { get; private set; }
+    public static Color RowLine { get; private set; }      // between table rows
+    public static Color RowHover { get; private set; }
+    public static Color TopBar { get; private set; }
+    public static Color Muted { get; private set; }        // section captions ("DISCOVER")
+    public static Color Link { get; private set; }         // links and accent text on dark surfaces
+    public static Color Info { get; private set; }
+    public static Color Tile { get; private set; }         // a card inside a card
+
+    /// <summary>The design's chip tones: good, warning, critical, information, unknown, demo.</summary>
+    public enum Tone { Ok, Warn, Crit, Info, Unk, Demo }
+
+    public static (Color Back, Color Fore) ToneColors(Tone t) => Dark
+        ? t switch
+        {
+            Tone.Ok => (Color.FromArgb(38, 37, 184, 122), Color.FromArgb(75, 214, 160)),
+            Tone.Warn => (Color.FromArgb(41, 233, 162, 59), Color.FromArgb(244, 187, 102)),
+            Tone.Crit => (Color.FromArgb(43, 239, 91, 91), Color.FromArgb(255, 143, 143)),
+            Tone.Info => (Color.FromArgb(41, 57, 148, 247), Color.FromArgb(134, 190, 251)),
+            Tone.Demo => (Color.FromArgb(46, 167, 139, 250), Color.FromArgb(196, 181, 253)),
+            _ => (Color.FromArgb(38, 152, 166, 184), Color.FromArgb(186, 197, 210)),
+        }
+        : t switch
+        {
+            Tone.Ok => (Color.FromArgb(222, 245, 234), Color.FromArgb(22, 120, 78)),
+            Tone.Warn => (Color.FromArgb(253, 240, 218), Color.FromArgb(146, 88, 6)),
+            Tone.Crit => (Color.FromArgb(253, 226, 226), Color.FromArgb(178, 34, 34)),
+            Tone.Info => (Color.FromArgb(222, 236, 253), Color.FromArgb(24, 94, 180)),
+            Tone.Demo => (Color.FromArgb(237, 231, 254), Color.FromArgb(104, 72, 196)),
+            _ => (Color.FromArgb(234, 237, 241), Color.FromArgb(78, 89, 104)),
+        };
+
+    /// <summary>The solid colour of a tone (status dots).</summary>
+    public static Color ToneDot(Tone t) => t switch
+    {
+        Tone.Ok => Color.FromArgb(37, 184, 122),
+        Tone.Warn => Color.FromArgb(233, 162, 59),
+        Tone.Crit => Color.FromArgb(239, 91, 91),
+        Tone.Info => Color.FromArgb(57, 148, 247),
+        Tone.Demo => Color.FromArgb(167, 139, 250),
+        _ => Color.FromArgb(138, 150, 166),
+    };
+
+    /// <summary>A rounded "chip": tinted pill with coloured text and, optionally, a dot. Returns its width.</summary>
+    public static int DrawChip(Graphics g, string text, Point at, int height, Tone tone, bool dot = false, Font? font = null)
+    {
+        font ??= ChipFont;
+        var (back, fore) = ToneColors(tone);
+        int textW = TextRenderer.MeasureText(g, text, font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        int w = textW + 16 + (dot ? 12 : 0);
+        var r = new RectangleF(at.X, at.Y, w, height);
+        var old = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = RoundedRect(r, height / 2f))
+        using (var b = new SolidBrush(back)) g.FillPath(b, path);
+        int x = at.X + 8;
+        if (dot)
+        {
+            using var d = new SolidBrush(ToneDot(tone));
+            g.FillEllipse(d, x, at.Y + (height - 7) / 2f, 7, 7);
+            x += 12;
+        }
+        g.SmoothingMode = old;
+        TextRenderer.DrawText(g, text, font, new Rectangle(x, at.Y, textW + 4, height), fore,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        return w;
+    }
+
+    public static Font ChipFont { get; private set; } = SystemFonts.MessageBoxFont!;
+    public static Font Small { get; private set; } = SystemFonts.MessageBoxFont!;
+    public static Font Caption { get; private set; } = SystemFonts.MessageBoxFont!;   // "DISCOVER", "TOTAL DEVICES"
+    public static Font PageTitle { get; private set; } = SystemFonts.MessageBoxFont!;
+    public static Font Big { get; private set; } = SystemFonts.MessageBoxFont!;       // stat numbers
 
     public static Font Body { get; private set; } = SystemFonts.MessageBoxFont!;
     public static Font BodyStrong { get; private set; } = SystemFonts.MessageBoxFont!;
@@ -53,30 +128,46 @@ internal static class Theme
             "light" => false,
             _ => ReadAppsUseDarkTheme(),
         };
-        string family = FirstInstalled("Segoe UI Variable Text", "Segoe UI") ?? SystemFonts.MessageBoxFont!.FontFamily.Name;
-        string display = FirstInstalled("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI") ?? family;
+        // The design uses Inter; Segoe UI Variable is the closest Windows font when Inter is not installed.
+        string family = FirstInstalled("Inter", "Segoe UI Variable Text", "Segoe UI") ?? SystemFonts.MessageBoxFont!.FontFamily.Name;
+        string display = FirstInstalled("Inter", "Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI") ?? family;
         Body = new Font(family, 9.75F);
         BodyStrong = new Font(family, 9.75F, FontStyle.Bold);
         Subtitle = new Font(display, 11F, FontStyle.Bold);
-        Mono = new Font(FirstInstalled("Cascadia Mono", "Consolas") ?? "Courier New", 9F);
+        Mono = new Font(FirstInstalled("JetBrains Mono", "Cascadia Mono", "Consolas") ?? "Courier New", 9F);
+        ChipFont = new Font(family, 8.25F, FontStyle.Bold);
+        Small = new Font(family, 8.75F);
+        Caption = new Font(family, 7.75F, FontStyle.Bold);
+        PageTitle = new Font(display, 15F, FontStyle.Bold);
+        Big = new Font(display, 20F, FontStyle.Bold);
         Icons = FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets") is { } icons ? new Font(icons, 10F) : null;
 
         // Engineering-tool look: a fixed blue accent (not the Windows accent colour) on charcoal or light grey.
         var accent = Color.FromArgb(0, 103, 192);
         if (Dark)
         {
-            Background = Color.FromArgb(28, 30, 33);   // charcoal
-            Card = Color.FromArgb(38, 41, 45);
-            CardBorder = Color.FromArgb(54, 58, 64);
-            Control = Color.FromArgb(50, 54, 60);
-            ControlHover = Color.FromArgb(58, 63, 70);
-            ControlPressed = Color.FromArgb(44, 48, 53);
-            ControlBorder = Color.FromArgb(70, 75, 82);
-            Text = Color.FromArgb(255, 255, 255);
-            TextSecondary = Color.FromArgb(200, 200, 200);
-            TextDisabled = Color.FromArgb(120, 120, 120);
-            Accent = Lighten(accent, 0.35);   // a lighter blue reads better on dark surfaces
-            CameraText = Lighten(accent, 0.6);
+            // The design's palette (Camera Finder — Desktop App UI).
+            Background = Color.FromArgb(0x11, 0x15, 0x1C);
+            Card = Color.FromArgb(0x1C, 0x24, 0x30);
+            CardBorder = Color.FromArgb(0x2A, 0x35, 0x44);
+            Control = Color.FromArgb(0x22, 0x2D, 0x3B);
+            ControlHover = Color.FromArgb(0x2A, 0x37, 0x47);
+            ControlPressed = Color.FromArgb(0x1C, 0x24, 0x30);
+            ControlBorder = Color.FromArgb(0x34, 0x41, 0x4F);
+            Text = Color.FromArgb(0xF1, 0xF5, 0xF9);
+            TextSecondary = Color.FromArgb(0x98, 0xA6, 0xB8);
+            TextDisabled = Color.FromArgb(0x5E, 0x6B, 0x7B);
+            Accent = Color.FromArgb(0x1F, 0x6F, 0xD1);
+            CameraText = Color.FromArgb(0x6B, 0xB0, 0xFA);
+            Input = Color.FromArgb(0x15, 0x1B, 0x24);
+            TableHeader = Color.FromArgb(0x18, 0x20, 0x2B);
+            RowLine = Color.FromArgb(0x24, 0x30, 0x41);
+            RowHover = Color.FromArgb(0x20, 0x2A, 0x37);
+            TopBar = Color.FromArgb(0x14, 0x1A, 0x22);
+            Muted = Color.FromArgb(0x7F, 0x8E, 0xA1);
+            Link = Color.FromArgb(0x6B, 0xB0, 0xFA);
+            Info = Color.FromArgb(0x86, 0xBE, 0xFB);
+            Tile = Color.FromArgb(0x22, 0x2D, 0x3B);
         }
         else
         {
@@ -90,17 +181,28 @@ internal static class Theme
             Text = Color.FromArgb(27, 27, 27);
             TextSecondary = Color.FromArgb(96, 96, 96);
             TextDisabled = Color.FromArgb(160, 160, 160);
-            Accent = Luminance(accent) > 0.45 ? Darken(accent, 0.35) : accent; // keep white text readable
-            CameraText = Luminance(accent) > 0.45 ? Darken(accent, 0.35) : accent;
+            Accent = Color.FromArgb(0x1F, 0x6F, 0xD1);
+            CameraText = Color.FromArgb(0x1A, 0x60, 0xB8);
+            Background = Color.FromArgb(0xF3, 0xF5, 0xF8);
+            CardBorder = Color.FromArgb(0xDD, 0xE3, 0xEA);
+            Input = Color.White;
+            TableHeader = Color.FromArgb(0xF5, 0xF7, 0xFA);
+            RowLine = Color.FromArgb(0xE8, 0xEC, 0xF1);
+            RowHover = Color.FromArgb(0xF2, 0xF6, 0xFB);
+            TopBar = Color.White;
+            Muted = Color.FromArgb(0x6B, 0x78, 0x89);
+            Link = Color.FromArgb(0x1A, 0x60, 0xB8);
+            Info = Color.FromArgb(0x18, 0x5E, 0xB4);
+            Tile = Color.FromArgb(0xF5, 0xF7, 0xFA);
         }
-        AccentHover = Dark ? Darken(Accent, 0.1) : Lighten(Accent, 0.1);
-        AccentPressed = Dark ? Darken(Accent, 0.2) : Lighten(Accent, 0.2);
-        OnAccent = Luminance(Accent) > 0.5 ? Color.Black : Color.White;
-        SelectedRow = Blend(Card, Accent, Dark ? 0.22 : 0.12);
-        Nav = Dark ? Color.FromArgb(22, 24, 27) : Color.FromArgb(232, 235, 239);
-        Good = Dark ? Color.FromArgb(108, 203, 95) : Color.FromArgb(15, 123, 15);
-        Bad = Dark ? Color.FromArgb(255, 153, 164) : Color.FromArgb(196, 43, 28);
-        Warn = Dark ? Color.FromArgb(252, 225, 0) : Color.FromArgb(157, 93, 0);
+        AccentHover = Color.FromArgb(0x1A, 0x60, 0xB8);
+        AccentPressed = Color.FromArgb(0x17, 0x55, 0xA3);
+        OnAccent = Color.White;
+        SelectedRow = Dark ? Blend(Card, Color.FromArgb(0x39, 0x94, 0xF7), 0.17) : Color.FromArgb(0xE3, 0xEE, 0xFC);
+        Nav = Dark ? Color.FromArgb(0x17, 0x1D, 0x26) : Color.FromArgb(0xEC, 0xEF, 0xF4);
+        Good = Dark ? Color.FromArgb(0x4B, 0xD6, 0xA0) : Color.FromArgb(22, 120, 78);
+        Bad = Dark ? Color.FromArgb(0xFF, 0x8F, 0x8F) : Color.FromArgb(178, 34, 34);
+        Warn = Dark ? Color.FromArgb(0xF4, 0xBB, 0x66) : Color.FromArgb(146, 88, 6);
     }
 
     // ------------------------------------------------------------------ applying to controls
@@ -144,17 +246,17 @@ internal static class Theme
                 Native(tb, () => SetWindowTheme(tb.Handle, Dark ? "DarkMode_Explorer" : "Explorer", null));
                 break;
             case TextBox tb:
-                tb.BackColor = Control;
+                tb.BackColor = Input;
                 tb.ForeColor = Text;
                 tb.BorderStyle = BorderStyle.FixedSingle;
                 break;
             case ComboBox cb:
                 cb.FlatStyle = FlatStyle.Standard; // keeps the Windows-drawn (and dark-themable) look
-                if (Dark) { cb.BackColor = Control; cb.ForeColor = Text; }
+                if (Dark) { cb.BackColor = Input; cb.ForeColor = Text; }
                 Native(cb, () => SetWindowTheme(cb.Handle, Dark ? "DarkMode_CFD" : "Explorer", null));
                 break;
             case NumericUpDown n:
-                n.BackColor = Control;
+                n.BackColor = Input;
                 n.ForeColor = Text;
                 n.BorderStyle = BorderStyle.FixedSingle;
                 break;
@@ -162,8 +264,13 @@ internal static class Theme
                 chk.ForeColor = Text;
                 chk.BackColor = Color.Transparent;
                 break;
+            case LinkLabel ll:
+                ll.LinkColor = ll.VisitedLinkColor = Link;
+                ll.ActiveLinkColor = Text;
+                ll.BackColor = Color.Transparent;
+                break;
             case Label l:
-                l.ForeColor = l.Tag as string == "secondary" ? TextSecondary : Text;
+                l.ForeColor = l.Tag as string switch { "secondary" => TextSecondary, "muted" => Muted, _ => Text };
                 l.BackColor = Color.Transparent;
                 break;
             case StatusStrip ss:
@@ -228,7 +335,7 @@ internal static class Theme
     private static double Luminance(Color c) => (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
     private static Color Lighten(Color c, double t) =>
         Color.FromArgb((int)(c.R + (255 - c.R) * t), (int)(c.G + (255 - c.G) * t), (int)(c.B + (255 - c.B) * t));
-    private static Color Blend(Color a, Color b, double t) =>
+    public static Color Blend(Color a, Color b, double t) =>
         Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
     private static Color Darken(Color c, double t) =>
         Color.FromArgb((int)(c.R * (1 - t)), (int)(c.G * (1 - t)), (int)(c.B * (1 - t)));
@@ -312,6 +419,20 @@ internal sealed class FluentButton : Button
     private bool _hover, _pressed;
 
     public bool Primary { get; set; }
+    /// <summary>Red fill, for an action that interrupts devices ("Restart 3 cameras").</summary>
+    public bool Danger { get; set; }
+    /// <summary>A line icon before the text (<see cref="SvgIcon"/> name).</summary>
+    public string? Icon { get; set; }
+    /// <summary>A small key hint after the text ("F5").</summary>
+    public string? Hint { get; set; }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var size = base.GetPreferredSize(proposedSize);
+        if (Icon != null && Text.Length > 0) size.Width += 24;
+        if (Hint != null) size.Width += TextRenderer.MeasureText(Hint, Theme.ChipFont).Width + 12;
+        return size;
+    }
 
     public FluentButton()
     {
@@ -341,7 +462,7 @@ internal sealed class FluentButton : Button
         g.Clear(Parent?.BackColor ?? Theme.Background);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = Theme.RoundedRect(r, 4);
+        using var path = Theme.RoundedRect(r, 7);
 
         Color fill, border, text;
         if (!Enabled)
@@ -349,6 +470,12 @@ internal sealed class FluentButton : Button
             fill = Primary ? Theme.CardBorder : Theme.Control;
             border = Theme.CardBorder;
             text = Theme.TextDisabled;
+        }
+        else if (Danger)
+        {
+            fill = _pressed ? Color.FromArgb(0xA8, 0x2E, 0x2E) : _hover ? Color.FromArgb(0xB3, 0x33, 0x33) : Color.FromArgb(0xC8, 0x3A, 0x3A);
+            border = fill;
+            text = Color.White;
         }
         else if (Primary)
         {
@@ -370,8 +497,30 @@ internal sealed class FluentButton : Button
             using var fp = new Pen(Theme.Text, 1.5f);
             g.DrawPath(fp, focus);
         }
-        TextRenderer.DrawText(g, Text, Primary ? Theme.BodyStrong : Font, ClientRectangle, text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        var font = Primary || Danger ? Theme.BodyStrong : Font;
+        int textW = TextRenderer.MeasureText(g, Text, font, Size.Empty, TextFormatFlags.SingleLine).Width;
+        int hintW = Hint != null ? TextRenderer.MeasureText(g, Hint, Theme.ChipFont, Size.Empty, TextFormatFlags.NoPadding).Width + 10 : 0;
+        bool iconOnly = Icon != null && Text.Length == 0;
+        int total = (Icon != null ? (iconOnly ? 18 : 24) : 0) + textW + (Hint != null ? hintW + 8 : 0);
+        int x = Math.Max(4, (Width - total) / 2);
+        if (Icon != null)
+        {
+            SvgIcon.Draw(g, Icon, new RectangleF(x, (Height - 16) / 2f, 16, 16), text, 1.8f);
+            x += iconOnly ? 18 : 24;
+        }
+        if (Text.Length > 0)
+        {
+            TextRenderer.DrawText(g, Text, font, new Rectangle(x, 0, Math.Min(textW + 2, Width - x), Height), text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            x += textW + 8;
+        }
+        if (Hint != null)
+        {
+            var hr = new RectangleF(x, (Height - 18) / 2f, hintW, 18);
+            using (var hp = Theme.RoundedRect(hr, 4))
+            using (var hb = new SolidBrush(Primary ? Color.FromArgb(51, 255, 255, 255) : Theme.Input)) g.FillPath(hb, hp);
+            TextRenderer.DrawText(g, Hint, Theme.ChipFont, Rectangle.Round(hr), text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
     }
 }
 
@@ -443,17 +592,18 @@ internal sealed class FluentListView : ListView
 
     protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
     {
-        using (var bg = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(bg, e.Bounds);
+        using (var bg = new SolidBrush(Theme.TableHeader)) e.Graphics.FillRectangle(bg, e.Bounds);
         using (var line = new Pen(Theme.CardBorder)) e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-        var text = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics, e.Header?.Text, Theme.Body, text, Theme.TextSecondary,
+        var text = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, e.Bounds.Width - 14, e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, e.Header?.Text, Theme.ChipFont, text, Theme.TextSecondary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
     }
 
     protected override void OnDrawItem(DrawListViewItemEventArgs e)
     {
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Card)) g.FillRectangle(bg, e.Bounds);
+        using (var bg = new SolidBrush(e.Item.Selected ? Theme.SelectedRow : Theme.Card)) g.FillRectangle(bg, e.Bounds);
+        using (var line = new Pen(Theme.RowLine)) g.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         if (!e.Item.Selected) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(e.Bounds.X + 2, e.Bounds.Y + 1, e.Bounds.Width - 4, e.Bounds.Height - 2);
@@ -475,6 +625,13 @@ internal sealed class FluentListView : ListView
     public Func<ListViewItem, Color?>? Dot { get; set; }
     /// <summary>Columns drawn in the secondary text colour (less important, less noise).</summary>
     public HashSet<int> MutedColumns { get; set; } = new();
+    /// <summary>Columns in the monospaced font (IP and MAC addresses).</summary>
+    public HashSet<int> MonoColumns { get; set; } = new();
+    /// <summary>Columns in bold (the device's name).</summary>
+    public HashSet<int> StrongColumns { get; set; } = new();
+    /// <summary>A column drawn as a coloured chip ("● Online", "● Weak link"), and what the chip says for a row.</summary>
+    public int ChipColumn { get; set; } = -1;
+    public Func<ListViewItem, (string Text, Theme.Tone Tone, bool Dot)?>? Chip { get; set; }
 
     private const int TickBox = 16, TickLead = 8, DotSize = 8;
 
@@ -504,12 +661,16 @@ internal sealed class FluentListView : ListView
             g.DrawLines(check, new[] { new PointF(box.X + 3.5f, box.Y + 8.5f), new PointF(box.X + 6.8f, box.Y + 11.6f), new PointF(box.X + 12.5f, box.Y + 4.8f) });
         }
         int x = (int)box.Right + 10;
-        if (Dot?.Invoke(item) is { } dot)
+        if (Dot != null)
         {
-            using var b = new SolidBrush(dot);
-            g.FillEllipse(b, x, cell.Y + (cell.Height - DotSize) / 2f, DotSize, DotSize);
+            if (Dot(item) is { } dot)
+            {
+                using var b = new SolidBrush(dot);
+                g.FillEllipse(b, x, cell.Y + (cell.Height - DotSize) / 2f, DotSize, DotSize);
+            }
+            x += DotSize + 6;
         }
-        x += DotSize + 6;
+        else x += 4;
         text = new Rectangle(x, cell.Y, Math.Max(0, cell.Right - x - 2), cell.Height);
     }
 
@@ -520,9 +681,18 @@ internal sealed class FluentListView : ListView
         var color = highlight ? e.Item.ForeColor : Theme.Text;
         if (MutedColumns.Contains(e.ColumnIndex)) color = Theme.TextSecondary;
         if (!e.Item.UseItemStyleForSubItems && e.SubItem.Tag is Color own) color = own; // e.g. the Status column
-        var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 10), e.Bounds.Height);
+        var r = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height);
         if (e.ColumnIndex == TickColumn) DrawLead(e.Graphics, e.Item, e.Bounds, ref r);
-        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, highlight ? Theme.BodyStrong : Font, r, color,
+        if (e.ColumnIndex == ChipColumn && Chip?.Invoke(e.Item) is { } chip)
+        {
+            var old = e.Graphics.Clip;
+            e.Graphics.SetClip(r);
+            Theme.DrawChip(e.Graphics, chip.Text, new Point(r.X, r.Y + (r.Height - 22) / 2), 22, chip.Tone, chip.Dot);
+            e.Graphics.Clip = old;
+            return;
+        }
+        var font = MonoColumns.Contains(e.ColumnIndex) ? Theme.Mono : highlight || StrongColumns.Contains(e.ColumnIndex) ? Theme.BodyStrong : Font;
+        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, font, r, color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }

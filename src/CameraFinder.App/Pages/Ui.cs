@@ -14,6 +14,13 @@ internal abstract class Page : Panel
     /// <summary>Segoe Fluent Icons glyph for the sidebar.</summary>
     public abstract string Glyph { get; }
     public virtual void Activated() { }
+    /// <summary>The big title at the top of the page (the design's "Network overview"); the sidebar keeps <see cref="NavTitle"/>.</summary>
+    public virtual string HeaderTitle => Title;
+    /// <summary>Buttons on the right of the page's title.</summary>
+    public List<Control> Buttons { get; } = new();
+    /// <summary>The title or the line under it changed (the main window redraws the header).</summary>
+    public event Action? HeaderUpdate;
+    protected void HeaderChanged() => HeaderUpdate?.Invoke();
 }
 
 /// <summary>Small factory helpers so every page looks the same.</summary>

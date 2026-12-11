@@ -23,8 +23,13 @@ internal sealed partial class MainForm
     /// <summary>Bottom of the sidebar: the site being worked on, and isolated mode when it is on.</summary>
     private void UpdateFooter()
     {
-        _nav.Footer = string.Join("\n", new[] { _site != null ? "Site: " + _site.Name : null, _isoFooter.Length > 0 ? _isoFooter : null }.Where(x => x != null));
+        _nav.Footer = _isoFooter;
+        _nav.SiteName = _site?.Name ?? "No site picked";
+        _nav.SiteDetail = _site != null ? (_site.Address is { Length: > 0 } addr ? addr : "Customer site") : "Scan to recognize the site";
+        _nav.SiteRecognized = _site != null;
+        _nav.SiteState = _site == null ? null : _engine != null ? "Recognized" : "Picked";
         _nav.Invalidate();
+        _topBar.SetSite(_site?.Name ?? "No site", _site != null ? (CurrentNetwork() is { Ranges.Count: > 0 } net ? net.Ranges.First().ToString() : null) : null);
     }
 
     /// <summary>Makes a site the one being worked on (or none), and says so everywhere.</summary>
@@ -319,23 +324,5 @@ internal sealed partial class MainForm
         var saved = _svc.Store.Save(p with { SiteId = p.SiteId ?? _site?.Id });
         _profiles = LoadProfiles();
         if (_engine?.Devices.FirstOrDefault(d => d.Ip.ToString() == saved.Ip) is { } dev) UpsertRow(dev);
-    }
-
-    // ------------------------------------------------------------------ page header
-
-    private readonly Label _pageTitle = new() { AutoSize = true, Margin = Padding.Empty };
-    private readonly Label _pageSub = new() { AutoSize = true, Tag = "secondary", Margin = new Padding(1, 2, 0, 0) };
-
-    /// <summary>The title over every page, with one line on what it is for (and the site, where it matters).</summary>
-    private void UpdateHeader()
-    {
-        if (_nav.Current is not { } page) return;
-        _pageTitle.Text = page.Title;
-        string sub = page.Subtitle;
-        if (page == _discovery)
-            sub = _site != null ? $"The devices of {_site.Name}. Scan (F5), filter, pick several with Ctrl-click." : sub;
-        _pageSub.Text = sub;
-        // Device Manager needs every pixel for the list: the sidebar already says where you are.
-        _pageHeader.Visible = page != _discovery;
     }
 }

@@ -250,26 +250,78 @@ internal sealed class TabStrip : Control
         if (hit != null) Select(hit);
     }
 
+    /// <summary>The design's segmented filter: a bordered group with the chosen tab filled (Devices' categories).</summary>
+    public bool Segmented { get; set; }
+    /// <summary>A tab whose name is drawn in the critical colour ("Problems only").</summary>
+    public string? DangerTab { get; set; }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? Theme.Card);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         _boxes.Clear();
-        int x = 0;
-        using (var line = new Pen(Theme.CardBorder)) g.DrawLine(line, 0, Height - 1, Width, Height - 1);
-        foreach (var name in _tabs.Where(IsShown))
+        var shown = _tabs.Where(IsShown).ToList();
+        int Width_(string name)
+        {
+            int w = TextRenderer.MeasureText(name, Theme.BodyStrong).Width + (Segmented ? 26 : 18);
+            if (_badges.TryGetValue(name, out var b)) w += TextRenderer.MeasureText(b, Theme.ChipFont).Width + (Segmented ? 18 : 8);
+            return w;
+        }
+        if (Segmented)
+        {
+            int total = shown.Sum(Width_) + 8;
+            using (var path = Theme.RoundedRect(new RectangleF(0.5f, 0.5f, Math.Min(total, Width - 1.5f), Height - 1.5f), 9))
+            {
+                using var b = new SolidBrush(Theme.Card);
+                g.FillPath(b, path);
+                using var p = new Pen(Theme.CardBorder);
+                g.DrawPath(p, path);
+            }
+        }
+        else using (var line = new Pen(Theme.CardBorder)) g.DrawLine(line, 0, Height - 1, Width, Height - 1);
+        int x = Segmented ? 4 : 0;
+        foreach (var name in shown)
         {
             bool on = name == _selected;
-            var font = on ? Theme.BodyStrong : Theme.Body;
-            string text = _badges.TryGetValue(name, out var badge) ? $"{name}  {badge}" : name;
-            int w = TextRenderer.MeasureText(text, Theme.BodyStrong).Width + 18;
-            var box = new Rectangle(x, 0, w, Height);
+            int w = Width_(name);
+            var box = Segmented ? new Rectangle(x, 4, w, Height - 8) : new Rectangle(x, 0, w, Height);
             _boxes.Add((name, box));
-            TextRenderer.DrawText(g, text, font, new Rectangle(x, 0, w, Height - 4),
-                on ? Theme.Text : name == _hover ? Theme.Text : Theme.TextSecondary,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            if (on) using (var accent = new SolidBrush(Theme.Accent)) g.FillRectangle(accent, x + 8, Height - 3, w - 16, 3);
-            x += w;
+            if (Segmented && (on || name == _hover))
+            {
+                using var path = Theme.RoundedRect(box, 7);
+                using var b = new SolidBrush(on ? Theme.Control : Theme.RowHover);
+                g.FillPath(b, path);
+                if (on) { using var p = new Pen(Theme.ControlBorder); g.DrawPath(p, path); }
+            }
+            var color = name == DangerTab ? Theme.Bad : on || name == _hover ? Theme.Text : Theme.TextSecondary;
+            var font = on ? Theme.BodyStrong : Theme.Body;
+            int textW = TextRenderer.MeasureText(name, font).Width;
+            bool badge = _badges.TryGetValue(name, out var count);
+            int badgeW = badge ? TextRenderer.MeasureText(count, Theme.ChipFont).Width + (Segmented ? 10 : 0) : 0;
+            int start = box.X + (box.Width - textW - (badge ? badgeW + 6 : 0)) / 2;
+            TextRenderer.DrawText(g, name, font, new Rectangle(start, box.Y, textW + 2, box.Height - (Segmented ? 0 : 4)), color,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            if (badge)
+            {
+                int bx = start + textW + 6;
+                if (Segmented)
+                {
+                    var br = new RectangleF(bx, box.Y + (box.Height - 18) / 2f, badgeW, 18);
+                    var back = name == DangerTab ? Theme.ToneColors(Theme.Tone.Crit).Back : Theme.Dark ? Color.FromArgb(0x25, 0x30, 0x42) : Theme.Tile;
+                    using var bp = Theme.RoundedRect(br, 9);
+                    using var bb = new SolidBrush(back);
+                    g.FillPath(bb, bp);
+                    TextRenderer.DrawText(g, count, Theme.ChipFont, Rectangle.Round(br), name == DangerTab ? Theme.Bad : Theme.TextSecondary,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+                else
+                    TextRenderer.DrawText(g, count, Theme.Body, new Rectangle(bx, box.Y, badgeW + 10, box.Height - 4), Theme.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            if (on && !Segmented)
+                using (var accent = new SolidBrush(Color.FromArgb(0x39, 0x94, 0xF7))) g.FillRectangle(accent, x + 8, Height - 2, w - 16, 2);
+            x += w + (Segmented ? 2 : 0);
         }
     }
 }

@@ -8,7 +8,7 @@ namespace CameraFinder.Core.Data;
 public sealed record AppSettings
 {
     /// <summary>"system", "light" or "dark".</summary>
-    public string Theme { get; init; } = "system";
+    public string Theme { get; init; } = "dark"; // the design's default; "system" follows Windows
     public bool SafeModeByDefault { get; init; }
     public int ListenSeconds { get; init; } = 30;
     /// <summary>Ranges to join and sweep even if nothing was heard there, e.g. "192.168.0.0/24".</summary>
