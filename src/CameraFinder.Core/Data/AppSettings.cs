@@ -8,7 +8,7 @@ namespace CameraFinder.Core.Data;
 public sealed record AppSettings
 {
     /// <summary>"system", "light" or "dark".</summary>
-    public string Theme { get; init; } = "system";
+    public string Theme { get; init; } = "dark"; // the design's default; "system" follows Windows
     public bool SafeModeByDefault { get; init; }
     public int ListenSeconds { get; init; } = 30;
     /// <summary>Ranges to join and sweep even if nothing was heard there, e.g. "192.168.0.0/24".</summary>
@@ -30,6 +30,10 @@ public sealed record AppSettings
     public bool IsolationConsent { get; init; }
     /// <summary>The technician's name, for service reports.</summary>
     public string? Technician { get; init; }
+    /// <summary>The company on service reports: its name, one line of details (address, phone, licence) and a logo file.</summary>
+    public string? CompanyName { get; init; }
+    public string? CompanyDetails { get; init; }
+    public string? CompanyLogo { get; init; }
 
     public const int MinPrefix = ArpSweeper.MaxPrefixToSweepWhole;
 
@@ -56,6 +60,7 @@ public sealed record AppSettings
         if (ExtraPorts.Count > 50) problems.Add("At most 50 extra ports.");
         if (Theme is not ("system" or "light" or "dark")) problems.Add("Theme must be system, light or dark.");
         if ((Technician?.Length ?? 0) > 120) problems.Add("The technician's name is too long.");
+        if ((CompanyName?.Length ?? 0) > 120 || (CompanyDetails?.Length ?? 0) > 300) problems.Add("The company's name or details are too long.");
         return problems;
     }
 

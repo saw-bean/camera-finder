@@ -10,6 +10,24 @@ static partial class Tests
 
     static string TempDb() => Path.Combine(Path.GetTempPath(), "cf-db-" + Guid.NewGuid().ToString("N")[..8], "inventory.db");
 
+    public static void TestChangeHistory()
+    {
+        string path = TempDb();
+        using (var store = new DeviceStore(path))
+        {
+            store.RecordChange(null, "10.0.5.21", "Restarted", "Sabin", null, new DateTime(2026, 12, 1, 9, 0, 0));
+            store.RecordChange("00:40:8c:00:00:21", "10.0.5.21", "Address changed to 10.0.5.101", "Sabin", 3, new DateTime(2026, 12, 2, 9, 0, 0));
+            store.RecordChange("00:40:8C:00:00:21", "10.0.5.101", "Clock set to this laptop's time", null, 3, new DateTime(2026, 12, 3, 9, 0, 0));
+            store.RecordChange("00:40:8c:00:00:99", "10.0.5.30", "Another camera", null, null);
+        }
+        using (var reopened = new DeviceStore(path))
+        {
+            var h = reopened.Changes("00:40:8C:00:00:21", "10.0.5.21");
+            Assert.True(h.Count == 3 && h[0].Text.StartsWith("Clock") && h[2].Text == "Restarted" && h[1].Technician == "Sabin", string.Join(" | ", h.Select(x => x.Text)));
+            Assert.True(reopened.Changes("00:40:8c:00:00:21", "10.0.5.101").Count == 2, "by MAC after the address changed");
+        }
+    }
+
     public static void TestInventoryMigratesAndSavesProfiles()
     {
         string path = TempDb();

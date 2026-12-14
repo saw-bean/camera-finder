@@ -7,6 +7,9 @@ using CameraFinder.Core.Net;
 namespace CameraFinder.Core.Data;
 
 /// <summary>A device remembered in the inventory: what the scan found plus what the user added.</summary>
+/// <summary>One change made to a device, as recorded.</summary>
+public sealed record DeviceChange(DateTime Time, string Ip, string Text, string? Technician);
+
 public sealed record DeviceProfile
 {
     public long Id { get; init; }
@@ -82,6 +85,12 @@ public sealed partial class DeviceStore : IDisposable
         ALTER TABLE scans ADD COLUMN site_id INTEGER;
         CREATE INDEX devices_site ON devices(site_id);
         """,
+        // 3: change history: what was changed on a device, when and by whom (survives restarts, kept per device)
+        """
+        CREATE TABLE changes (
+            id INTEGER PRIMARY KEY, device_key TEXT NOT NULL, ip TEXT NOT NULL, time TEXT NOT NULL, text TEXT NOT NULL, technician TEXT, site_id INTEGER);
+        CREATE INDEX changes_device ON changes(device_key, time);
+        """,
     };
 
     /// <summary>The schema version this Camera Finder writes.</summary>
@@ -109,6 +118,29 @@ public sealed partial class DeviceStore : IDisposable
                 _db.Execute($"PRAGMA user_version = {next}");
             });
         }
+    }
+
+    // ------------------------------------------------------------------ change history
+
+    /// <summary>The key a device's history is kept under: its MAC (it keeps it when its address changes), else its IP.</summary>
+    public static string ChangeKey(string? mac, string ip) => mac is { Length: > 0 } m ? "mac:" + m.ToUpperInvariant() : "ip:" + ip;
+
+    /// <summary>Records a change made to a device (a new address, the clock, a restart, settings, a password).</summary>
+    public void RecordChange(string? mac, string ip, string text, string? technician, long? siteId, DateTime? when = null)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _db.Execute("INSERT INTO changes (device_key, ip, time, text, technician, site_id) VALUES (?, ?, ?, ?, ?, ?)",
+            ChangeKey(mac, ip), ip, when ?? DateTime.Now, text.Length > 500 ? text[..500] : text, technician, siteId);
+    }
+
+    /// <summary>A device's changes, newest first.</summary>
+    public List<DeviceChange> Changes(string? mac, string ip, int max = 50)
+    {
+        var keys = new List<string> { ChangeKey(mac, ip) };
+        if (mac != null) keys.Add(ChangeKey(null, ip)); // changes recorded before its MAC was known
+        return _db.Query($"SELECT * FROM changes WHERE device_key IN ({string.Join(",", keys.Select(_ => "?"))}) ORDER BY time DESC LIMIT {Math.Clamp(max, 1, 500)}",
+                keys.Cast<object?>().ToArray())
+            .Select(r => new DeviceChange(Date(r["time"]), (string)r["ip"]!, (string)r["text"]!, r["technician"] as string)).ToList();
     }
 
     // ------------------------------------------------------------------ devices

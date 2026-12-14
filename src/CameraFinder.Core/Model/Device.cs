@@ -58,6 +58,10 @@ public sealed class Device
     public string? Mac { get; set; }
     public string? Vendor { get; set; }
     public string? Model { get; set; }
+    /// <summary>Firmware version, as the device reported it over ONVIF (null until it was asked).</summary>
+    public string? Firmware { get; set; }
+    /// <summary>The device's last ONVIF answer (health check), for the security audit; null until it was checked.</summary>
+    public CameraFinder.Core.Health.OnvifReport? Onvif { get; set; }
     public string? Name { get; set; }
     public string? WebTitle { get; set; }
     public string? Server { get; set; }

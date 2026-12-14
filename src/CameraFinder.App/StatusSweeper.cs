@@ -74,7 +74,14 @@ internal sealed class StatusSweeper
         ct.ThrowIfCancellationRequested();
         string[] evidence;
         DiscoverySource sources;
-        lock (d) { evidence = d.Evidence.ToArray(); sources = d.Sources; }
+        lock (d)
+        {
+            evidence = d.Evidence.ToArray();
+            sources = d.Sources;
+            if (result.Snapshot.Onvif?.Firmware is { Length: > 0 } fw) d.Firmware = fw;
+            if (result.Snapshot.Onvif is { Answered: true } onvif) d.Onvif = onvif;
+            if (d.Model == null && result.Snapshot.Onvif?.Model is { Length: > 0 } model) d.Model = model;
+        }
         _report(d, PlainStatus.Build(new PlainStatusInput
         {
             Result = result,

@@ -61,6 +61,8 @@ internal sealed class DevicePanel : Panel
     public event Action<Device, IPAddress?>? TraceRequested;
     /// <summary>The plain-language status of the device shown, once checked (for the device list's Status column).</summary>
     public event Action<Device, StatusSummary>? StatusChanged;
+    /// <summary>A device's change history (Configure shows it beside the settings).</summary>
+    public Func<Device, IReadOnlyList<CameraFinder.Core.Data.DeviceChange>>? HistoryFor { set => _settings.History = value; }
     /// <summary>Configure → Web page → compatibility mode (old camera plugins).</summary>
     public event Action<Device>? CompatibilityRequested;
     /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
@@ -81,6 +83,8 @@ internal sealed class DevicePanel : Panel
     private static readonly LoginBook Logins = new();
 
     private readonly Label _title = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 2) };
+    /// <summary>"Health 58 · Needs attention": the share of the device's checks that pass (a warning counts half).</summary>
+    private readonly Chip _healthChip = new() { Pill = true, Visible = false, Margin = new Padding(12, 6, 0, 0) };
     private readonly Label _subtitle = new() { AutoSize = true, Tag = "secondary", Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _state = new() { AutoSize = true, Margin = new Padding(0, 2, 0, 8) };
     private readonly FluentButton _open = new() { Text = "Open web page", Primary = true, MinimumSize = new Size(140, 34) };
@@ -137,6 +141,19 @@ internal sealed class DevicePanel : Panel
     private readonly PictureBox _liveBox = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Height = 250, Margin = new Padding(0, 8, 0, 6) };
     private readonly Label _liveNote = new() { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _livePlay = new() { Text = "Play", Primary = true, MinimumSize = new Size(80, 32) };
+    private readonly LiveInfoView _liveInfo = new();
+    // Aids for aiming and focusing (Live view): a clip of the stream, the sharpness, the pixel density.
+    private readonly FluentButton _liveRecord = new() { Text = "Record clip ▾", MinimumSize = new Size(120, 32), Icon = "record" };
+    private readonly FluentButton _liveFocus = new() { Text = "Focus assist", MinimumSize = new Size(110, 32) };
+    private readonly FluentButton _liveDensity = new() { Text = "Pixel density", MinimumSize = new Size(110, 32) };
+    private readonly NumericUpDown _densityDistance = new() { Minimum = 1, Maximum = 300, Value = 10, Width = 64, DecimalPlaces = 0 };
+    private readonly NumericUpDown _densityAngle = new() { Minimum = 5, Maximum = 180, Value = 90, Width = 64, DecimalPlaces = 0 };
+    private readonly FlowLayoutPanel _densityRow = new() { AutoSize = true, WrapContents = true, Visible = false, Margin = new Padding(0, 4, 0, 0) };
+    private CancellationTokenSource? _recordCts;
+    private bool _focusOn;
+    private double _sharpness, _sharpPeak;
+    private readonly FrameChart _frameChart = new() { Dock = DockStyle.Top, Margin = new Padding(0, 8, 0, 0) };
+    private readonly System.Windows.Forms.Timer _liveTimer = new() { Interval = 1000 };
     private readonly FluentButton _liveSnap = new() { Text = "Snapshot", MinimumSize = new Size(96, 32), Enabled = false };
     private byte[]? _lastJpeg; // the newest live picture, for Snapshot and the Overview picture
     private bool _thumbStale;
@@ -252,7 +269,7 @@ internal sealed class DevicePanel : Panel
         };
         _fixClock.Click += (_, _) => SetClock();
         _more.Click += (_, _) => _moreMenu.Show(_more, new Point(0, _more.Height));
-        var titleRow = Flow(_title, _again);
+        var titleRow = Flow(_title, _healthChip, _again);
         _again.Margin = new Padding(10, 0, 0, 0);
         _reachRow.Controls.AddRange(new Control[] { _reachNote, _join });
         var loginFields = Flow(_user, _password, _useLogin);
@@ -291,19 +308,49 @@ internal sealed class DevicePanel : Panel
         _thumb.Click += (_, _) => ShowTab(TabLive);
         _facts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _facts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var aside = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(24, 0, 0, 0) };
-        aside.Controls.AddRange(new Control[] { _thumb, aboutTitle, _facts, _allDetails });
+        // The design's Overview: "Device information" in a card on the left (with the latest picture), and one card
+        // per check on the right.
+        aboutTitle.Text = "Device information";
+        var aside = new FluentCard { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16, 14, 16, 14), Margin = new Padding(0, 0, 16, 0) };
+        foreach (var c in new Control[] { aboutTitle, _thumb, _facts, _allDetails }) aside.Controls.Add(c);
+        _statusList.Cards = true;
         var left = Stack(Padding.Empty, fillLast: false, _statusList, toHealth);
         var overview = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, Padding = new Padding(16, 12, 16, 10) };
-        overview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         overview.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        overview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.Dock = DockStyle.Fill;
-        overview.Controls.Add(left, 0, 0);
-        overview.Controls.Add(aside, 1, 0);
-        overview.Controls.Add(_details, 0, 1);
+        overview.Controls.Add(aside, 0, 0);
+        overview.Controls.Add(left, 1, 0);
+        overview.Controls.Add(_details, 1, 1);
         _overviewAside = aside;
         Page(TabOverview, overview);
-        Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveStream), _liveNote));
+        // Live view: the picture with what arrives written on it, the controls, the frames chart; beside it the stream,
+        // the camera and the commissioning checklist.
+        _liveBox.Paint += PaintLiveOverlay;
+        _densityRow.Controls.AddRange(new Control[]
+        {
+            new Label { Text = "Distance (m)", AutoSize = true, Margin = new Padding(0, 8, 4, 0) }, _densityDistance,
+            new Label { Text = "Lens angle (°, from its data sheet)", AutoSize = true, Margin = new Padding(14, 8, 4, 0) }, _densityAngle,
+        });
+        _densityDistance.ValueChanged += (_, _) => _liveBox.Invalidate();
+        _densityAngle.ValueChanged += (_, _) => _liveBox.Invalidate();
+        _liveFocus.Click += (_, _) => { _focusOn = !_focusOn; _sharpPeak = 0; _liveFocus.Primary = _focusOn; _liveFocus.Invalidate(); _liveBox.Invalidate(); };
+        _liveDensity.Click += (_, _) => { _densityRow.Visible = !_densityRow.Visible; _liveDensity.Primary = _densityRow.Visible; _liveDensity.Invalidate(); _liveBox.Invalidate(); };
+        var recordMenu = new ContextMenuStrip();
+        foreach (int sec in new[] { 15, 30, 60, 120 }) { int n = sec; recordMenu.Items.Add($"{n} seconds", null, async (_, _) => await RecordClipAsync(n)); }
+        _liveRecord.Click += (_, _) => { if (_recordCts != null) _recordCts.Cancel(); else recordMenu.Show(_liveRecord, new Point(0, _liveRecord.Height)); };
+        var liveLeft = Stack(Padding.Empty, fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveRecord, _liveFocus, _liveDensity, _liveStream), _densityRow, _liveNote, _frameChart);
+        var live = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, Padding = new Padding(16, 8, 16, 10) };
+        live.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        live.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 340));
+        liveLeft.Dock = DockStyle.Fill;
+        _liveInfo.Dock = DockStyle.Fill;
+        _liveInfo.Margin = new Padding(16, 8, 0, 0);
+        _liveInfo.MinimumSize = new Size(0, 520);
+        live.Controls.Add(liveLeft, 0, 0);
+        live.Controls.Add(_liveInfo, 1, 0);
+        Page(TabLive, live);
+        _liveTimer.Tick += (_, _) => UpdateLiveInfo();
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
         _settings = new ConfigureView(Target, () => _tools, (d, ip) => AddressChanged?.Invoke(d, ip),
@@ -348,7 +395,7 @@ internal sealed class DevicePanel : Panel
         {
             foreach (var (n, pg) in _pages) pg.Visible = n == name;
             if (_device != null) _lastTab = name;
-            if (name == TabLive) StartPreview(); else StopPreview();
+            if (name == TabLive) { StartPreview(); UpdateLiveInfo(); _liveTimer.Start(); } else { StopPreview(); _liveTimer.Stop(); }
             if (name == TabOverview) { UpdateDetails(force: true); UpdateFacts(); ShowThumb(); }
             if (name == TabHealth) RefreshLogs();
             if (name == TabChannels && _recorder == null && !_recorderChecking) _ = CheckRecorderAsync();
@@ -522,6 +569,7 @@ internal sealed class DevicePanel : Panel
         _url.Text = "";
         _result = null;
         _snapshot = null;
+        _vendorInfo = null;
         _reach = null;
         _login = null;
         _videoLogin = null;
@@ -741,6 +789,11 @@ internal sealed class DevicePanel : Panel
             var result = await Task.Run(() => check.RunAsync(d, reach.Source, options, progress, ct), ct);
             if (ct.IsCancellationRequested) return;
             _snapshot = result.Snapshot;
+            lock (d)
+            {
+                if (_snapshot.Onvif?.Firmware is { Length: > 0 } fw) d.Firmware = fw;
+                if (_snapshot.Onvif is { Answered: true } onvif) d.Onvif = onvif;
+            }
             _snapshot.NotChecked.RemoveAll(n => n.StartsWith("Video stream not checked"));
             _snapshot.Port = _portReport;
             ShowPath(_snapshot.Path);
@@ -749,6 +802,9 @@ internal sealed class DevicePanel : Panel
             // often separate - unless the video already refused it).
             if (_videoLogin == null && _login != null && !Logins.IsRefused(DeviceId(d), LoginService.Video, _login)) _videoLogin = _login;
             _ffprobeSource = options.SourceIsTemporary ? reach.Source : null;
+            // Hikvision and Dahua: their own API fills what ONVIF did not say (firmware, serial), with the same login.
+            if (_login is { } vendorLogin && (_snapshot.Onvif?.Firmware == null || _snapshot.Onvif?.Serial == null))
+                _ = ReadVendorAsync(d, vendorLogin, reach.Source, ct);
             // The Settings tab reads with this login and route (again, if a new login was just entered).
             if (_tabStrip.Current == TabSettings && (loginOverride != null || !_settings.HasSettings)) _ = _settings.LoadAsync(force: true);
             ShowResult(HealthCheck.Analyse(_snapshot));
@@ -1160,6 +1216,7 @@ internal sealed class DevicePanel : Panel
                     var old = _liveBox.Image;
                     _liveBox.Image = bmp;
                     old?.Dispose();
+                    if (_focusOn) MeasureSharpness(bmp);
                     if (first)
                     {
                         first = false;
@@ -1398,8 +1455,9 @@ internal sealed class DevicePanel : Panel
         Add("Make / model", string.Join(" ", new[] { onvif?.Manufacturer ?? vendor, onvif?.Model ?? model }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()));
         Add("IP address", d.Ip.ToString());
         Add("MAC", mac);
-        Add("Firmware", onvif?.Firmware);
-        Add("Serial", onvif?.Serial);
+        Add("Firmware", onvif?.Firmware ?? _vendorInfo?.Firmware);
+        Add("Serial", onvif?.Serial ?? _vendorInfo?.Serial);
+        if (_vendorInfo is { } vi && (onvif?.Firmware == null || onvif.Serial == null)) Add("Read with", vi.Api);
         if (_portReport is { } port) Add("Switch port", port.PortName ?? $"port {port.IfIndex}");
         string key = string.Join("|", rows.Select(r => r.Item1 + "=" + r.Item2));
         if (key == _factsKey) return;
@@ -1658,6 +1716,7 @@ internal sealed class DevicePanel : Panel
         {
             _banner.Show(StatusLevel.Info, "", null);
             _statusList.Items = Array.Empty<StatusItem>();
+            _healthChip.Visible = false;
             return;
         }
         if (_checkError != null && _result == null)
@@ -1686,7 +1745,183 @@ internal sealed class DevicePanel : Panel
         });
         _banner.Show(s.Level, s.Headline, s.Advice);
         _statusList.Items = s.Items;
+        ShowHealth(s);
         if (s.Level != StatusLevel.Checking && _result != null) StatusChanged?.Invoke(d, s);
+    }
+
+    /// <summary>The Live view's side panel and frames chart, once a second while the tab is shown.</summary>
+    private void UpdateLiveInfo()
+    {
+        if (_device is not { } d || _tabStrip.Current != TabLive) return;
+        var onvif = _snapshot?.Onvif;
+        // The measurement follows the stream picked on the Health tab (the same order as the camera's profiles).
+        int index = Math.Max(0, _streams.SelectedIndex);
+        _liveInfo.Show(d, _live, onvif, index, "RTSP");
+        _frameChart.Show(_live?.History ?? (IReadOnlyList<LiveSample>)Array.Empty<LiveSample>(), LiveInfoView.ProfileFor(onvif, index)?.FrameRate);
+        _liveBox.Invalidate();
+    }
+
+    /// <summary>On the picture: LIVE and the stream (top left), the time (top right), what arrives (bottom right).</summary>
+    private void PaintLiveOverlay(object? sender, PaintEventArgs e)
+    {
+        if (_liveBox.Image == null) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        void Pill(string text, Point at, Color back, Color fore, bool right = false)
+        {
+            var size = TextRenderer.MeasureText(g, text, Theme.ChipFont);
+            var r = new Rectangle(right ? at.X - size.Width - 14 : at.X, at.Y, size.Width + 14, 22);
+            using (var path = Theme.RoundedRect(r, 5))
+            using (var b = new SolidBrush(back)) g.FillPath(b, path);
+            TextRenderer.DrawText(g, text, Theme.ChipFont, r, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        bool playing = _previewCts != null;
+        Pill(playing ? "● LIVE" : "PAUSED", new Point(10, 10), playing ? Color.FromArgb(0xC8, 0x3A, 0x3A) : Color.FromArgb(160, 30, 30, 30), Color.White);
+        if (_liveStream.SelectedItem is string stream) Pill(stream, new Point(78, 10), Color.FromArgb(170, 17, 21, 28), Color.White);
+        var p = LiveInfoView.ProfileFor(_snapshot?.Onvif, Math.Max(0, _streams.SelectedIndex));
+        var parts = new List<string>();
+        if (p?.Width is { } w && p.Height is { } h) parts.Add($"{w}×{h}");
+        if (_live is { Seconds: > 2 } l)
+        {
+            parts.Add(p?.FrameRate is { } f ? $"{l.Fps:0.#}/{f:0.#} fps" : $"{l.Fps:0.#} fps");
+            parts.Add($"{l.CurrentKbps / 1000:0.0} Mbit/s");
+        }
+        if (parts.Count > 0) Pill(string.Join("  ·  ", parts), new Point(_liveBox.Width - 10, _liveBox.Height - 32), Color.FromArgb(170, 17, 21, 28), Color.White, right: true);
+        if (_focusOn && _sharpness > 0)
+        {
+            // Focus: the sharpness now against the best seen since Focus assist was turned on. Turn the focus until it peaks.
+            double share = _sharpPeak > 0 ? _sharpness / _sharpPeak : 0;
+            string word = share >= 0.95 ? "at its sharpest" : share >= 0.8 ? "close" : "turn the focus";
+            Pill($"Focus {share * 100:0}% of best · {word}", new Point(10, _liveBox.Height - 32), share >= 0.95 ? Color.FromArgb(0x1E, 0x7D, 0x4F) : Color.FromArgb(170, 17, 21, 28), Color.White);
+            using var frame = new Pen(Color.FromArgb(160, 255, 255, 255)) { DashStyle = DashStyle.Dash };
+            var img = ImageArea();
+            g.DrawRectangle(frame, img.X + img.Width / 4, img.Y + img.Height / 4, img.Width / 2, img.Height / 2);
+        }
+        if (_densityRow.Visible && p?.Width is { } pw)
+        {
+            double ppm = CameraAids.PixelsPerMetre(pw, (double)_densityDistance.Value, (double)_densityAngle.Value);
+            double scene = CameraAids.SceneWidth((double)_densityDistance.Value, (double)_densityAngle.Value);
+            Pill($"At {_densityDistance.Value} m: {ppm:0} px/m · {CameraAids.Purpose(ppm)} · scene {scene:0.#} m wide", new Point(10, 40), Color.FromArgb(200, 0x1F, 0x6F, 0xD1), Color.White);
+        }
+        else if (_densityRow.Visible)
+            Pill("Pixel density needs the stream's resolution (log in so the camera tells it)", new Point(10, 40), Color.FromArgb(170, 17, 21, 28), Color.White);
+    }
+
+    private VendorInfo? _vendorInfo;
+
+    private async Task ReadVendorAsync(Device d, Credentials login, IPAddress? source, CancellationToken ct)
+    {
+        string? vendor;
+        int port;
+        lock (d)
+        {
+            vendor = _snapshot?.Onvif?.Manufacturer ?? d.Vendor;
+            port = d.OpenPorts.Contains(80) ? 80 : d.OpenPorts.Contains(8080) ? 8080 : 80;
+        }
+        if (!VendorApi.IsHikvision(vendor) && !VendorApi.IsDahua(vendor)) return;
+        VendorInfo? info;
+        try { info = await Task.Run(() => VendorApi.ReadAsync(d.Ip, port, login, vendor, source, ct), ct); }
+        catch (Exception) { return; }
+        if (info == null || ct.IsCancellationRequested || !ReferenceEquals(d, _device)) return;
+        _vendorInfo = info;
+        lock (d)
+        {
+            if (d.Firmware == null && info.Firmware != null) d.Firmware = info.Firmware;
+            if (d.Model == null && info.Model != null) d.Model = info.Model;
+        }
+        _factsKey = null;
+        UpdateFacts();
+    }
+
+    /// <summary>Where the picture is drawn inside the box (Zoom keeps its shape).</summary>
+    private Rectangle ImageArea()
+    {
+        if (_liveBox.Image is not { } img || img.Width == 0 || img.Height == 0) return _liveBox.ClientRectangle;
+        double scale = Math.Min((double)_liveBox.Width / img.Width, (double)_liveBox.Height / img.Height);
+        int w = (int)(img.Width * scale), h = (int)(img.Height * scale);
+        return new Rectangle((_liveBox.Width - w) / 2, (_liveBox.Height - h) / 2, w, h);
+    }
+
+    /// <summary>The picture's sharpness, on a small grey copy (fast enough for every frame).</summary>
+    private void MeasureSharpness(Bitmap frame)
+    {
+        try
+        {
+            const int w = 192, h = 108;
+            using var small = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(small))
+            {
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.DrawImage(frame, 0, 0, w, h);
+            }
+            var data = small.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            var grey = new byte[w * h];
+            try
+            {
+                var row = new byte[data.Stride];
+                for (int y = 0; y < h; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, data.Stride);
+                    for (int x = 0; x < w; x++) grey[y * w + x] = (byte)((row[x * 3] * 29 + row[x * 3 + 1] * 150 + row[x * 3 + 2] * 77) >> 8);
+                }
+            }
+            finally { small.UnlockBits(data); }
+            _sharpness = CameraAids.Sharpness(grey, w, h);
+            _sharpPeak = Math.Max(_sharpPeak, _sharpness);
+        }
+        catch (Exception) { /* a frame that cannot be read is skipped */ }
+    }
+
+    /// <summary>Records a clip of the stream shown in Live view to an MP4 file (as the camera sends it).</summary>
+    private async Task RecordClipAsync(int seconds)
+    {
+        if (_device is not { } d) return;
+        var streams = PreviewStreams();
+        string? ffmpeg = ExternalTool.Find(FfmpegLivePreview.FfmpegExe);
+        if (streams.Count == 0 || ffmpeg == null)
+        {
+            _liveNote.Text = ffmpeg == null ? "Recording needs ffmpeg.exe in Camera Finder's tools folder." : "The video stream is not known yet, so there is nothing to record.";
+            return;
+        }
+        var (name, url) = streams[Math.Clamp(_liveStream.SelectedIndex, 0, streams.Count - 1)];
+        string safe = string.Concat(_title.Text.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        using var dlg = new SaveFileDialog { Filter = "Video (*.mp4)|*.mp4", FileName = $"{safe} {DateTime.Now:yyyy-MM-dd HHmmss}.mp4", Title = "Save the clip" };
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+        var cts = _recordCts = new CancellationTokenSource();
+        _liveRecord.Text = "Stop recording";
+        _liveRecord.Danger = true;
+        _liveRecord.Invalidate();
+        _liveNote.Text = $"Recording {seconds} s of {name}…";
+        var started = DateTime.Now;
+        string? why;
+        try { why = await ClipRecorder.RecordAsync(ffmpeg, url, _videoLogin, _ffprobeSource, seconds, dlg.FileName, cts.Token); }
+        catch (Exception ex) { why = ex.Message; }
+        _recordCts = null;
+        _liveRecord.Text = "Record clip ▾";
+        _liveRecord.Danger = false;
+        _liveRecord.Invalidate();
+        if (!ReferenceEquals(d, _device)) return;
+        _liveNote.Text = why == null ? $"Saved {(DateTime.Now - started).TotalSeconds:0} s of video to {dlg.FileName}." : "Not recorded: " + why;
+        _tools?.Log($"{d.Ip}: clip " + (why == null ? $"saved to {dlg.FileName}" : "not recorded: " + why));
+    }
+
+    /// <summary>The health chip after the device's name, from its checks (only once some have finished).</summary>
+    private void ShowHealth(StatusSummary s)
+    {
+        var scored = s.Items.Where(i => i.Level is StatusLevel.Good or StatusLevel.Attention or StatusLevel.Problem).ToList();
+        if (scored.Count == 0 || s.Level == StatusLevel.Checking) { _healthChip.Visible = false; return; }
+        int score = (int)Math.Round(100.0 * scored.Sum(i => i.Level == StatusLevel.Good ? 1.0 : i.Level == StatusLevel.Attention ? 0.5 : 0) / scored.Count);
+        var (word, tone) = s.Level switch
+        {
+            StatusLevel.Problem => ("Problem", Theme.Tone.Crit),
+            StatusLevel.Attention => ("Needs attention", Theme.Tone.Warn),
+            _ => ("Good", Theme.Tone.Ok),
+        };
+        _healthChip.Text = $"Health {score} · {word}";
+        _healthChip.Tone = tone;
+        _healthChip.Fit();
+        _healthChip.Visible = true;
+        _healthChip.Invalidate();
     }
 
     protected override void Dispose(bool disposing)

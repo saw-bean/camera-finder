@@ -114,6 +114,11 @@ static partial class Tests
         Assert.True(html.Contains("Northgate &lt;Mall&gt;") && !html.Contains("<Mall>"), "text is escaped");
         Assert.True(html.Contains("Re-terminate the cable.") && html.Contains("Replaced patch cable") && html.Contains("10.0.5.101"), "content in the report");
         Assert.True(html.IndexOf("10.0.5.9<", StringComparison.Ordinal) < html.LastIndexOf("10.0.5.101<", StringComparison.Ordinal), "devices sorted by address");
+        var audit = SecurityAudit.Run(new[] { new AuditInput("NVR", "10.0.5.2", DeviceCategory.Recorder, new[] { 23, 80 }, DiscoverySource.None, null) });
+        string full = ServiceReport.Html(input with { Security = audit, Company = new ReportCompany("Acme <Security>", "1 Main St", "javascript:alert(1)"), PreparedFor = "R. Laine" });
+        Assert.True(full.Contains("Telnet enabled") && full.Contains("Acme &lt;Security&gt;") && !full.Contains("javascript:") && full.Contains("R. Laine"), "security, company, prepared for");
+        string lean = ServiceReport.Html(input with { Sections = new ReportSections { Inventory = false, SignOff = false } });
+        Assert.True(!lean.Contains("10.0.5.9<") && !lean.Contains("Customer signature") && ServiceReport.Number(input).StartsWith("SR-"), "sections can be left out");
         string text = ServiceReport.Text(input);
         Assert.True(text.Contains("2 devices checked, 1 with a problem") && text.Contains("-> Re-terminate"), text);
     }
@@ -131,6 +136,24 @@ static partial class Tests
         var https = new OnvifReport { Answered = true };
         https.Protocols["HTTPS"] = (true, 443);
         Assert.True(SecurityCheck.Run(new[] { 80 }, DiscoverySource.None, https).Count == 0, "HTTPS turned on (ONVIF says so) counts");
+    }
+
+    public static void TestSecurityAudit()
+    {
+        var open = new OnvifReport { Answered = true, OpenWithoutLogin = true };
+        var devices = new[]
+        {
+            new AuditInput("Lobby", "10.0.0.11", DeviceCategory.Camera, new[] { 80, 554 }, DiscoverySource.Onvif, open),
+            new AuditInput("Door", "10.0.0.12", DeviceCategory.Camera, new[] { 80, 554 }, DiscoverySource.Onvif, null),
+            new AuditInput("NVR", "10.0.0.20", DeviceCategory.Recorder, new[] { 21, 23, 80, 443 }, DiscoverySource.Ssdp, null),
+        };
+        var r = SecurityAudit.Run(devices);
+        Assert.True(r.Findings.Select(f => f.Code).SequenceEqual(new[] { "onvif-open", "ftp", "telnet", "no-https", "upnp" }), string.Join(",", r.Findings.Select(f => f.Code)));
+        var https = r.Findings.Single(f => f.Code == "no-https");
+        Assert.True(https.Devices.Count == 2 && https.AffectedText == "Lobby +1 more" && https.AffectedDetail == "2 devices", https.AffectedText);
+        Assert.True(r.OverallRisk == "High" && r.Count(AuditSeverity.High) == 2 && r.DevicesAudited == 3 && r.DevicesAskedOverOnvif == 1, r.OverallRisk);
+        Assert.True(SecurityAudit.Csv(r).Split('\n').Length == 1 + 6 + 1, SecurityAudit.Csv(r));
+        Assert.True(SecurityAudit.Run(new[] { new AuditInput("Cam", "10.0.0.5", DeviceCategory.Camera, new[] { 443 }, DiscoverySource.None, null) }).OverallRisk == "Low", "clean");
     }
 
     public static async Task TestOnvifChangePassword()
@@ -160,5 +183,47 @@ static partial class Tests
             Assert.True(!none.Ok && none.Message.Contains("no user"), none.Message);
         }
         finally { await stop(); }
+    }
+}
+
+static partial class Tests
+{
+    public static void TestCameraAids()
+    {
+        const int w = 64, h = 48;
+        var sharp = new byte[w * h];
+        var flat = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                sharp[y * w + x] = (byte)(((x / 4) + (y / 4)) % 2 == 0 ? 20 : 230);
+                flat[y * w + x] = (byte)(100 + x); // a smooth ramp: no edges
+            }
+        Assert.True(CameraFinder.Core.Health.CameraAids.Sharpness(sharp, w, h) > 10 * CameraFinder.Core.Health.CameraAids.Sharpness(flat, w, h) + 1, "edges are sharper than a ramp");
+        Assert.True(CameraFinder.Core.Health.CameraAids.Sharpness(new byte[10], 2, 5) == 0, "too small");
+        double ppm = CameraFinder.Core.Health.CameraAids.PixelsPerMetre(2688, 12, 90);
+        Assert.True(Math.Abs(ppm - 112) < 0.5 && CameraFinder.Core.Health.CameraAids.Purpose(ppm) == "Observation", $"{ppm}");
+        Assert.True(CameraFinder.Core.Health.CameraAids.Purpose(260) == "Identification" && CameraFinder.Core.Health.CameraAids.Purpose(130) == "Recognition", "purposes");
+        double angle = CameraFinder.Core.Health.CameraAids.AngleFromLens(2.8, 5.37);
+        Assert.True(angle > 87 && angle < 89, $"2.8 mm on 1/2.7\" is about 88°: {angle}");
+        var args = CameraFinder.Core.Health.ClipRecorder.Arguments("rtsp://10.0.5.21/live", 999, "clip.mp4");
+        Assert.True(args.Contains("copy") && args[args.IndexOf("-t") + 1] == "300" && args[^1] == "clip.mp4", string.Join(" ", args));
+    }
+}
+
+static partial class Tests
+{
+    public static void TestVendorApiParsing()
+    {
+        const string hik = "<?xml version=\"1.0\"?><DeviceInfo version=\"2.0\" xmlns=\"http://www.hikvision.com/ver20/XMLSchema\">" +
+            "<deviceName>Lobby</deviceName><model>DS-2CD2387G2-LU</model><serialNumber>DS-2CD2387G2-LU20230101AAWRJ12345678</serialNumber>" +
+            "<macAddress>44:a6:42:9c:01:12</macAddress><firmwareVersion>V5.7.12</firmwareVersion><firmwareReleasedDate>build 230215</firmwareReleasedDate></DeviceInfo>";
+        var h = CameraFinder.Core.Health.VendorApi.ParseHikvision(hik)!;
+        Assert.True(h.Model == "DS-2CD2387G2-LU" && h.Firmware == "V5.7.12 build 230215" && h.Name == "Lobby" && h.Serial!.EndsWith("5678"), $"{h}");
+        Assert.True(CameraFinder.Core.Health.VendorApi.ParseHikvision("<ResponseStatus/>") == null && CameraFinder.Core.Health.VendorApi.ParseHikvision("not xml") == null, "not device info");
+        var d = CameraFinder.Core.Health.VendorApi.ParseDahua("deviceType=IPC-HFW5442E-ZE\r\nserialNumber=7J0A5B2PAZ91C3E\r\n", "version=2.840.0000000.12.R, Build Date 2022-03-10\r\n", null)!;
+        Assert.True(d.Model == "IPC-HFW5442E-ZE" && d.Serial == "7J0A5B2PAZ91C3E" && d.Firmware!.StartsWith("2.840"), $"{d}");
+        Assert.True(CameraFinder.Core.Health.VendorApi.IsHikvision("Hangzhou Hikvision Digital Technology") && CameraFinder.Core.Health.VendorApi.IsDahua("Zhejiang Dahua Technology")
+                    && !CameraFinder.Core.Health.VendorApi.IsDahua("Axis"), "makers");
     }
 }
