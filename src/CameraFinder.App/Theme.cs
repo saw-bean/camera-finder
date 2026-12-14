@@ -467,13 +467,61 @@ internal sealed class FluentListView : ListView
     /// <summary>Column whose text takes the item's colour (e.g. "Camera" in accent); other cells use the normal text colour.</summary>
     public int HighlightColumn { get; set; } = -1;
 
+    /// <summary>Column that starts with a tick box and a status dot (the device list's Name), or -1.</summary>
+    public int TickColumn { get; set; } = -1;
+    /// <summary>Is the row ticked (its box drawn checked)?</summary>
+    public Func<ListViewItem, bool>? Ticked { get; set; }
+    /// <summary>The colour of the row's status dot, or null for none.</summary>
+    public Func<ListViewItem, Color?>? Dot { get; set; }
+    /// <summary>Columns drawn in the secondary text colour (less important, less noise).</summary>
+    public HashSet<int> MutedColumns { get; set; } = new();
+
+    private const int TickBox = 16, TickLead = 8, DotSize = 8;
+
+    /// <summary>Was the click on a row's tick box?</summary>
+    public bool TickHit(Point p)
+    {
+        if (TickColumn < 0 || GetItemAt(p.X, p.Y) is not { } item || TickColumn >= item.SubItems.Count) return false;
+        var cell = item.SubItems[TickColumn].Bounds;
+        return p.X >= cell.X && p.X <= cell.X + TickLead + TickBox + 6;
+    }
+
+    private void DrawLead(Graphics g, ListViewItem item, Rectangle cell, ref Rectangle text)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int y = cell.Y + (cell.Height - TickBox) / 2;
+        var box = new RectangleF(cell.X + TickLead, y, TickBox, TickBox);
+        bool on = Ticked?.Invoke(item) == true;
+        using (var path = Theme.RoundedRect(box, 3))
+        {
+            if (on) { using var fill = new SolidBrush(Theme.Accent); g.FillPath(fill, path); }
+            using var border = new Pen(on ? Theme.Accent : Theme.TextSecondary, 1.2f);
+            g.DrawPath(border, path);
+        }
+        if (on)
+        {
+            using var check = new Pen(Theme.Dark ? Color.FromArgb(13, 20, 32) : Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLines(check, new[] { new PointF(box.X + 3.5f, box.Y + 8.5f), new PointF(box.X + 6.8f, box.Y + 11.6f), new PointF(box.X + 12.5f, box.Y + 4.8f) });
+        }
+        int x = (int)box.Right + 10;
+        if (Dot?.Invoke(item) is { } dot)
+        {
+            using var b = new SolidBrush(dot);
+            g.FillEllipse(b, x, cell.Y + (cell.Height - DotSize) / 2f, DotSize, DotSize);
+        }
+        x += DotSize + 6;
+        text = new Rectangle(x, cell.Y, Math.Max(0, cell.Right - x - 2), cell.Height);
+    }
+
     protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
     {
         if (e.Item is null || e.SubItem is null) return;
         bool highlight = e.ColumnIndex == HighlightColumn && !e.Item.ForeColor.IsEmpty && e.Item.ForeColor != Theme.Text;
         var color = highlight ? e.Item.ForeColor : Theme.Text;
+        if (MutedColumns.Contains(e.ColumnIndex)) color = Theme.TextSecondary;
         if (!e.Item.UseItemStyleForSubItems && e.SubItem.Tag is Color own) color = own; // e.g. the Status column
         var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 10), e.Bounds.Height);
+        if (e.ColumnIndex == TickColumn) DrawLead(e.Graphics, e.Item, e.Bounds, ref r);
         TextRenderer.DrawText(e.Graphics, e.SubItem.Text, highlight ? Theme.BodyStrong : Font, r, color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }

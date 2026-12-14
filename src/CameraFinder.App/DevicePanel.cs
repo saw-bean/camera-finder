@@ -55,6 +55,8 @@ internal sealed class DeviceTools
 internal sealed class DevicePanel : Panel
 {
     public event Action<Device>? OpenWebPage;
+    /// <summary>Open web page ▾: with HTTPS (true, false) or in the technician's own browser (false, true).</summary>
+    public event Action<Device, bool, bool>? OpenWebPageWith;
     public event Action<Device, IPAddress?>? PingRequested;
     public event Action<Device, IPAddress?>? TraceRequested;
     /// <summary>The plain-language status of the device shown, once checked (for the device list's Status column).</summary>
@@ -64,7 +66,7 @@ internal sealed class DevicePanel : Panel
     /// <summary>The live measurements and full diagnosis of the device shown (video bandwidth, delay, switch port,
     /// path, diagnosis text): the Health tab.</summary>
     private Control DeviceMeasurements { get; set; } = null!;
-    /// <summary>The session log's lines about a device (its Logs tab).</summary>
+    /// <summary>The session log's lines about a device (bottom of its Health tab).</summary>
     public Func<Device, string>? LogFor { get; set; }
     /// <summary>The camera took a new address (Change IP address): find it there.</summary>
     public event Action<Device, IPAddress>? AddressChanged;
@@ -86,6 +88,16 @@ internal sealed class DevicePanel : Panel
     private readonly FluentButton _loginBtn = new() { Text = "Log in", MinimumSize = new Size(90, 34) };
     private readonly FluentButton _more = new() { Text = "More ▾", MinimumSize = new Size(90, 34) };
     private readonly ContextMenuStrip _moreMenu = new();
+    private readonly FluentButton _openMore = new() { Text = "▾", MinimumSize = new Size(30, 34), Margin = new Padding(0, 3, 8, 3) };
+    private readonly ContextMenuStrip _openMenu = new();
+    private readonly FluentButton _toolsBtn = new() { Text = "Tools ▾", MinimumSize = new Size(90, 34) };
+    private readonly ContextMenuStrip _toolsMenu = new();
+    // Overview, right side: the newest live picture (if any), the key facts, and "All details".
+    private readonly PictureBox _thumb = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Size = new Size(320, 180), Visible = false, Cursor = Cursors.Hand, Margin = new Padding(0, 2, 0, 10) };
+    private readonly TableLayoutPanel _facts = new() { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 6) };
+    private readonly LinkLabel _allDetails = new() { Text = "All details…", AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
+    /// <summary>"All details…": the device's full details window.</summary>
+    public event Action<Device>? DetailsRequested;
     private readonly ConfigureView _settings;
     private readonly FluentButton _copyDetails = new() { Text = "Copy details", MinimumSize = new Size(100, 30) };
     private readonly Label _measureTitle = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 6), Text = "Select a device to see its live measurements." };
@@ -114,8 +126,10 @@ internal sealed class DevicePanel : Panel
     private readonly TabStrip _tabStrip = new();
     private readonly Dictionary<string, Control> _pages = new();
     private static string _lastTab = TabOverview;
-    private const string TabOverview = "Overview", TabLive = "Live view", TabSettings = "Configure", TabHealth = "Health", TabLogs = "Logs";
-    private readonly TextBox _logs = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
+    private const string TabOverview = "Overview", TabLive = "Live view", TabSettings = "Configure", TabHealth = "Health";
+    private readonly TextBox _logs = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Height = 180, MinimumSize = new Size(100, 180) };
+    private readonly Label _logTitle = Heading("Log for this device");
+    private Control? _overviewAside;
     private readonly Label _healthOut = new() { AutoSize = true, Visible = false, Margin = new Padding(0, 4, 0, 6) };
     private readonly TextBox _checkPort = new() { Width = 60, Text = "80", PlaceholderText = "Port", Margin = new Padding(3, 4, 3, 3) };
 
@@ -124,7 +138,9 @@ internal sealed class DevicePanel : Panel
     private readonly Label _liveNote = new() { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 4) };
     private readonly FluentButton _livePlay = new() { Text = "Play", Primary = true, MinimumSize = new Size(80, 32) };
     private readonly FluentButton _liveSnap = new() { Text = "Snapshot", MinimumSize = new Size(96, 32), Enabled = false };
-    private byte[]? _lastJpeg; // the newest live picture, for Snapshot
+    private byte[]? _lastJpeg; // the newest live picture, for Snapshot and the Overview picture
+    private bool _thumbStale;
+    private string? _factsKey;
     private readonly ComboBox _liveStream = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Margin = new Padding(6, 4, 3, 3) };
     private readonly FfmpegLivePreview? _preview = FfmpegLivePreview.Find();
     private CancellationTokenSource? _previewCts;
@@ -205,15 +221,29 @@ internal sealed class DevicePanel : Panel
     public DevicePanel()
     {
         Dock = DockStyle.Fill;
-        var buttons = Flow(_open, _loginBtn, _fixClock, _more);
-        // Few, plain choices; the checks and numbers are on the Health tab.
-        _moreMenu.Items.Add("Health checks", null, (_, _) => { if (_device != null) ShowTab(TabHealth); });
-        _moreMenu.Items.Add(new ToolStripSeparator());
+        _open.Margin = new Padding(0, 3, 0, 3);
+        var buttons = Flow(_open, _openMore, _loginBtn, _fixClock, _toolsBtn, _more);
+        // Open web page ▾: the other ways to open it.
+        _openMenu.Items.Add("Open with HTTPS", null, (_, _) => { if (_device != null) OpenWebPageWith?.Invoke(_device, true, false); });
+        _openMenu.Items.Add("Open in my own browser", null, (_, _) => { if (_device != null) OpenWebPageWith?.Invoke(_device, false, true); });
+        _openMenu.Items.Add("Compatibility mode (old camera plugins)", null, (_, _) => { if (_device != null) CompatibilityRequested?.Invoke(_device); });
+        _openMore.Click += (_, _) => _openMenu.Show(_openMore, new Point(0, _openMore.Height));
+        // Tools ▾: checks you run by hand. The results show on the Health tab or in their own window.
+        _toolsMenu.Items.Add("Check again", null, (_, _) => { if (_device != null) Start(); });
+        _toolsMenu.Items.Add(new ToolStripSeparator());
+        _toolsMenu.Items.Add("Ping…", null, (_, _) => { if (_device != null) PingRequested?.Invoke(_device, null); });
+        _toolsMenu.Items.Add("Trace the path…", null, (_, _) => { if (_device != null) TraceRequested?.Invoke(_device, null); });
+        _toolsMenu.Items.Add("Check a port…", null, (_, _) => { if (_device != null) AskAndCheckPort(); });
+        _toolsMenu.Items.Add("Open ports", null, (_, _) => { if (_device != null) { ShowTab(TabHealth); ShowPorts(); } });
+        _toolsMenu.Items.Add("Security details", null, (_, _) => { if (_device != null) { ShowTab(TabHealth); ShowSecurity(); } });
+        _toolsBtn.Click += (_, _) => _toolsMenu.Show(_toolsBtn, new Point(0, _toolsBtn.Height));
+        // More ▾: changes to the device, and copying.
         var changeIp = (ToolStripMenuItem)_moreMenu.Items.Add("Change IP address…", null, (_, _) => ChangeAddress());
         var setClock = (ToolStripMenuItem)_moreMenu.Items.Add("Set the camera's clock…", null, (_, _) => SetClock());
         var restart = (ToolStripMenuItem)_moreMenu.Items.Add("Restart the camera…", null, (_, _) => Restart());
         _moreMenu.Items.Add(new ToolStripSeparator());
         _moreMenu.Items.Add("Copy IP address", null, (_, _) => { if (_device != null) Ui.Copy(_device.Ip.ToString()); });
+        _moreMenu.Items.Add("Copy all details", null, (_, _) => { if (_device != null) { UpdateDetails(force: true); Ui.Copy(_details.Text); } });
         _moreMenu.Opening += (_, _) =>
         {
             bool onvif = _snapshot?.Onvif?.Answered == true;
@@ -252,11 +282,27 @@ internal sealed class DevicePanel : Panel
         }
         var toHealth = new LinkLabel { Text = "Numbers, graphs and more checks: Health →", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         toHealth.LinkClicked += (_, _) => { if (_device != null) ShowTab(TabHealth); };
-        var aboutTitle = Heading("About this device");
-        aboutTitle.Margin = new Padding(0, 18, 0, 4);
+        var aboutTitle = Heading("About");
+        aboutTitle.Margin = new Padding(0, 0, 0, 6);
         _aboutTitle = aboutTitle;
         _details.Dock = DockStyle.None;
-        Page(TabOverview, Stack(new Padding(16, 12, 16, 10), fillLast: false, _statusList, toHealth, aboutTitle, _copyDetails, _details));
+        _details.Visible = false; // its text is for "Copy all details"; the details window shows everything
+        _allDetails.LinkClicked += (_, _) => { if (_device != null) DetailsRequested?.Invoke(_device); };
+        _thumb.Click += (_, _) => ShowTab(TabLive);
+        _facts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _facts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var aside = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(24, 0, 0, 0) };
+        aside.Controls.AddRange(new Control[] { _thumb, aboutTitle, _facts, _allDetails });
+        var left = Stack(Padding.Empty, fillLast: false, _statusList, toHealth);
+        var overview = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, Padding = new Padding(16, 12, 16, 10) };
+        overview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        overview.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        left.Dock = DockStyle.Fill;
+        overview.Controls.Add(left, 0, 0);
+        overview.Controls.Add(aside, 1, 0);
+        overview.Controls.Add(_details, 0, 1);
+        _overviewAside = aside;
+        Page(TabOverview, overview);
         Page(TabLive, Stack(new Padding(16, 8, 16, 10), fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveStream), _liveNote));
         _channels.MinimumSize = new Size(100, 360);
         Page(TabChannels, Stack(new Padding(16, 10, 16, 10), fillLast: false, _channelsNote, _channels, _channelsAgain));
@@ -280,26 +326,12 @@ internal sealed class DevicePanel : Panel
         measurements.Controls.Add(Stack(new Padding(4, 6, 16, 10), fillLast: false,
             _measureTitle, bwHeader, _videoStatus, _urlLine, _urlRow, _kbps, _bwDetails, _graph, _video, _delayTitle, _delay,
             _portTitle, _portKbps, _port, _snmpRow, _portGraph, _pathTitle, _path,
-            _diagTitle, views, _output));
+            _diagTitle, views, _output, _logTitle, _logs));
         DeviceMeasurements = measurements;
 
-        // Health: quick checks on top, then the live measurements and the full diagnosis.
-        FluentButton Quick(string text, Action run, bool primary = false)
-        {
-            var b = new FluentButton { Text = text, Primary = primary, MinimumSize = new Size(96, 32) };
-            b.Click += (_, _) => { if (_device != null) run(); };
-            return b;
-        }
-        var quick = Flow(
-            Quick("Check again", () => Start(), primary: true),
-            Quick("Ping", () => PingRequested?.Invoke(_device!, null)),
-            Quick("Trace the path", () => TraceRequested?.Invoke(_device!, null)),
-            Quick("Open ports", ShowPorts),
-            Quick("Security", ShowSecurity),
-            Quick("Check port", () => _ = CheckPortAsync()), _checkPort,
-            Quick("Compatibility mode", () => CompatibilityRequested?.Invoke(_device!)));
-        var healthTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12, 10, 12, 0) };
-        healthTop.Controls.AddRange(new Control[] { quick, _healthOut });
+        // Health: what a quick check found (Tools ▾), the live measurements, the full diagnosis, and the device's log.
+        var healthTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(16, 6, 12, 0) };
+        healthTop.Controls.Add(_healthOut);
         var healthPage = new Panel { Dock = DockStyle.Fill, Visible = false };
         var measureHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 0, 0) };
         measureHost.Controls.Add(measurements);
@@ -307,17 +339,6 @@ internal sealed class DevicePanel : Panel
         healthPage.Controls.Add(healthTop);
         _pages[TabHealth] = healthPage;
         _tabStrip.Add(TabHealth);
-
-        // Logs: what the session log says about this device.
-        var copyLogs = new FluentButton { Text = "Copy", MinimumSize = new Size(80, 30) };
-        copyLogs.Click += (_, _) => { if (_logs.TextLength > 0) Ui.Copy(_logs.Text); };
-        var logsTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
-        logsTop.Controls.AddRange(new Control[] { copyLogs, new Label { Text = "Everything Camera Finder logged about this device in this session.", AutoSize = true, Tag = "secondary", Margin = new Padding(8, 9, 0, 0) } });
-        var logsPage = new Panel { Dock = DockStyle.Fill, Visible = false, Padding = new Padding(16, 10, 16, 12) };
-        logsPage.Controls.Add(_logs);
-        logsPage.Controls.Add(logsTop);
-        _pages[TabLogs] = logsPage;
-        _tabStrip.Add(TabLogs);
 
         foreach (var pg in _pages.Values) Controls.Add(pg);
         Controls.Add(top);
@@ -328,8 +349,8 @@ internal sealed class DevicePanel : Panel
             foreach (var (n, pg) in _pages) pg.Visible = n == name;
             if (_device != null) _lastTab = name;
             if (name == TabLive) StartPreview(); else StopPreview();
-            if (name == TabOverview) UpdateDetails(force: true);
-            if (name == TabLogs) RefreshLogs();
+            if (name == TabOverview) { UpdateDetails(force: true); UpdateFacts(); ShowThumb(); }
+            if (name == TabHealth) RefreshLogs();
             if (name == TabChannels && _recorder == null && !_recorderChecking) _ = CheckRecorderAsync();
             if (name == TabSettings) _ = _settings.LoadAsync();
         };
@@ -413,9 +434,11 @@ internal sealed class DevicePanel : Panel
         int side = Math.Max(0, (ClientSize.Width - MaxContent) / 2);
         if (_top != null) _top.Padding = new Padding(16 + side, 12, 16 + side, 0);
         foreach (var (name, page) in _pages)
-            if (name != TabSettings && name != TabLogs) page.Padding = new Padding(side, 0, side, 0);
+            if (name != TabSettings) page.Padding = new Padding(side, 0, side, 0);
         int panelText = Math.Clamp(Math.Min(ClientSize.Width, MaxContent) - 48, 360, 980);
         foreach (var l in new[] { _reachNote, _loginNote, _channelsNote, _liveNote, _healthOut }) l.MaximumSize = new Size(panelText, 0);
+        // Narrow window: the Overview shows only the status lines (the facts stay under "All details…").
+        if (_overviewAside != null) _overviewAside.Visible = ClientSize.Width >= 820;
         int measure = Math.Clamp((DeviceMeasurements?.ClientSize.Width ?? 600) - 48, 360, 980);
         foreach (var l in new[] { _path, _port, _snmpNote, _delay, _videoStatus, _bwDetails, _urlNote, _video }) l.MaximumSize = new Size(measure, 0);
         _urlText.MaximumSize = new Size(Math.Max(300, measure - 80), 0);
@@ -455,7 +478,7 @@ internal sealed class DevicePanel : Panel
     public void ApplyTheme()
     {
         _title.Font = Theme.Subtitle;
-        foreach (var h in new[] { _bwTitle, _pathTitle, _portTitle, _delayTitle, _diagTitle }) h.Font = Theme.BodyStrong;
+        foreach (var h in new[] { _bwTitle, _pathTitle, _portTitle, _delayTitle, _diagTitle, _logTitle }) h.Font = Theme.BodyStrong;
         if (_aboutTitle != null) _aboutTitle.Font = Theme.Subtitle;
         _logs.Font = Theme.Mono;
         _logs.ForeColor = Theme.Text;
@@ -550,6 +573,7 @@ internal sealed class DevicePanel : Panel
     /// <summary>Details tab: everything known about the device, plus what the camera told over ONVIF.</summary>
     private void UpdateDetails(bool force = false)
     {
+        if (_tabStrip.Current == TabOverview) { UpdateFacts(); ShowThumb(); }
         if (_device is not { } d || !force && _tabStrip.Current != TabOverview) return;
         var sb = new System.Text.StringBuilder(DeviceDetailsWindow.Describe(d, _tools?.Profile?.Invoke(d)));
         void Line(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) sb.AppendLine($"{k,-22}{v}"); }
@@ -615,6 +639,10 @@ internal sealed class DevicePanel : Panel
         _liveBox.Image = null;
         _lastJpeg = null;
         _liveSnap.Enabled = false;
+        _thumb.Image?.Dispose();
+        _thumb.Image = null;
+        _thumb.Visible = false;
+        _factsKey = null;
         _liveNote.Text = "";
         _vstate.Phase = VideoPhase.NotStarted;
         _vstate.Detail = null;
@@ -1120,6 +1148,7 @@ internal sealed class DevicePanel : Panel
             {
                 // Show the newest picture; drop pictures while the screen is still busy with the last one.
                 _lastJpeg = jpeg;
+                _thumbStale = true;
                 if (Interlocked.Exchange(ref _framePending, 1) == 1) return;
                 Bitmap? bmp = null;
                 try { using var ms = new MemoryStream(jpeg); bmp = new Bitmap(ms); }
@@ -1339,6 +1368,65 @@ internal sealed class DevicePanel : Panel
             : $"Open ports on {d.Ip}: " + string.Join(" · ", ports.Select(p => PortName(p) is { Length: > 0 } n ? $"{p} {n}" : p.ToString())));
     }
 
+    /// <summary>The Overview's picture: the last frame Live view showed (click it to watch live).</summary>
+    private void ShowThumb()
+    {
+        if (!_thumbStale || _lastJpeg is not { } jpeg) { _thumb.Visible = _thumb.Image != null && _isCamera; return; }
+        _thumbStale = false;
+        try
+        {
+            using var ms = new MemoryStream(jpeg);
+            var img = Image.FromStream(ms);
+            var old = _thumb.Image;
+            _thumb.Image = new Bitmap(img);
+            img.Dispose();
+            old?.Dispose();
+            _thumb.Visible = true;
+        }
+        catch { _thumb.Visible = false; }
+    }
+
+    /// <summary>The Overview's key facts: a few lines, the rest is under "All details…".</summary>
+    private void UpdateFacts()
+    {
+        if (_device is not { } d) return;
+        var onvif = _snapshot?.Onvif;
+        string? vendor, model, mac;
+        lock (d) { vendor = d.Vendor; model = d.Model; mac = d.Mac; }
+        var rows = new List<(string, string)>();
+        void Add(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) rows.Add((k, v!)); }
+        Add("Make / model", string.Join(" ", new[] { onvif?.Manufacturer ?? vendor, onvif?.Model ?? model }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()));
+        Add("IP address", d.Ip.ToString());
+        Add("MAC", mac);
+        Add("Firmware", onvif?.Firmware);
+        Add("Serial", onvif?.Serial);
+        if (_portReport is { } port) Add("Switch port", port.PortName ?? $"port {port.IfIndex}");
+        string key = string.Join("|", rows.Select(r => r.Item1 + "=" + r.Item2));
+        if (key == _factsKey) return;
+        _factsKey = key;
+        _facts.SuspendLayout();
+        _facts.Controls.Clear();
+        _facts.RowStyles.Clear();
+        _facts.RowCount = 0;
+        foreach (var (k, v) in rows)
+        {
+            int r = _facts.RowCount++;
+            _facts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _facts.Controls.Add(new Label { Text = k, AutoSize = true, ForeColor = Theme.TextSecondary, Margin = new Padding(0, 2, 14, 2) }, 0, r);
+            _facts.Controls.Add(new Label { Text = v, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 2), MaximumSize = new Size(260, 0) }, 1, r);
+        }
+        _facts.ResumeLayout();
+    }
+
+    /// <summary>Tools ▾ → Check a port: asks which port, then shows the answer on the Health tab.</summary>
+    private void AskAndCheckPort()
+    {
+        if (CameraTools.Ask(FindForm()!, "Port to check (e.g. 80, 443, 554, 8000):", _checkPort.Text) is not { } text) return;
+        _checkPort.Text = text.Trim();
+        ShowTab(TabHealth);
+        _ = CheckPortAsync();
+    }
+
     private void ShowSecurity()
     {
         if (_device is not { } d) return;
@@ -1372,7 +1460,7 @@ internal sealed class DevicePanel : Panel
         _ => "",
     };
 
-    // ------------------------------------------------------------------ Logs tab
+    // ------------------------------------------------------------------ the device's log (Health tab)
 
     private void RefreshLogs()
     {
@@ -1386,7 +1474,7 @@ internal sealed class DevicePanel : Panel
     /// <summary>A line was added to the session log: show it if it is about the device on screen.</summary>
     public void LogAdded(string line)
     {
-        if (_device is { } d && _tabStrip.Current == TabLogs && LogMentions(line, d)) RefreshLogs();
+        if (_device is { } d && _tabStrip.Current == TabHealth && LogMentions(line, d)) RefreshLogs();
     }
 
     /// <summary>Is the line about this device (its IP as a whole address, or its MAC)?</summary>

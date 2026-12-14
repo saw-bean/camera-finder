@@ -64,17 +64,18 @@ right one on **Sites**. A network that is not a site yet gets a banner on **Site
 ## A typical job
 
 1. Plug into the device or the site's camera switch. Keep Wi-Fi connected if you want internet - it is not touched.
-2. **Device Manager** → pick the **Ethernet** adapter → **Scan** (F5). The list is empty until you scan. The first time, Camera Finder asks to start
-   isolated mode on that port. (Tick *Don't ask again* if you like.)
+2. **Device Manager** → **Scan** (F5). The list is empty until you scan. Camera Finder uses the wired Ethernet adapter;
+   the status bar says which (click it, or **Scan ▾**, to change it and the other scan options). The first time, it asks
+   to start isolated mode on that port. (Tick *Don't ask again* if you like.)
 3. The list fills in. *Type* says what each device is, with "Possibly ..." when the evidence is thin. The device's
    Overview tab (*About this device*) shows why. Use the filters (**Problems** shows only what needs attention) or the
    search box (Ctrl+F) to find a device. A device the scan does not list: **Add by IP**.
-4. Click a device to open its page: its status, live view, settings, health checks and log. **Open web page** opens
+4. Click a device to open its page: its status, live view, settings, and health with its log. **Open web page** opens
    its web page under **Web pages**. See *The device list and a device's page* below.
 5. Configure the device (**Configure** tab). **Configure → Name & notes** remembers it for next time.
 6. **Service report** (Sites or Activity): what is there, what needs attention, what you changed, your notes. Save it
    and print it or save it as PDF.
-7. **Restore network** (bottom right) or close Camera Finder. The Ethernet port is back as it was; the log confirms it
+7. **⋯ → Restore network** (or Network, or close Camera Finder). The Ethernet port is back as it was; the log confirms it
    matches the settings saved before.
 
 ## The device list and a device's page
@@ -86,16 +87,24 @@ clock is 3 hours behind", "✕ The camera's link is running at only 10 Mbit/s". 
 sentence and what to do. Problems are also written to the Activity log. A device in another address range shows
 "open it to check it". The background check never adds a temporary IP; opening the device does.
 
-**Several devices at once:** Ctrl-click or Shift-click devices (Ctrl+A picks every device shown, e.g. after the
-**Cameras** filter). A bar above the list then offers **Change IP…**, **Sync time**, **Restart…** and **Export…**; the
-right-click menu has the same. Only cameras are changed; other devices in the selection are left out.
+The screen is kept quiet on purpose: one row on top (**search**, the **filters** with their counts, **Add by IP**,
+**Scan ▾**, **⋯**) and the list. Each row starts with a **tick box** and a **status dot** (red, amber, green, grey);
+only problems are coloured. After a scan, problems come first. The columns are Name, Status, IP and Type; **⋯ →
+Columns** adds Make, MAC and Ports.
 
-**Saved devices…** (under the list) opens every device you gave a name or notes, with CSV/JSON export and JSON import.
-**Export ▾** saves the devices shown, the selected ones or all of them as CSV. The line under the list is the latest
-thing Camera Finder did; click it to open **Activity**.
+- **Scan ▾**: adapter, listen time, *stop when found*, safe mode, demo, isolated mode.
+- **⋯**: export the list (CSV), Saved devices… (every device you gave a name or notes, with CSV/JSON export and
+  import), Columns, Restore network, Scan options.
+- The status bar shows the latest thing Camera Finder did (click it for **Activity**) and what Scan will use.
 
-**Click a device** to open its page in place of the list. **← Back** (or Backspace / Esc) goes back to the list; the
-line next to it says where you are. A device with no IP ("Has no IP") is given one when you click it. The device's page
+**Several devices at once:** tick them (the box, Ctrl-click, or Space; **Ctrl+A** ticks every device shown, e.g. after
+the **Cameras** filter). While anything is ticked, the top row becomes the **action bar**: **Change IP…**, **Sync
+time**, **Change password…**, **Restart…** and **More ▾** (New install, Save to the site, Export, Copy IP addresses).
+Right-click on a ticked device gives the same. Only cameras are changed; other devices are left out. Changing the
+filter unticks what it hides, so you never change a device you cannot see.
+
+**Click a device** (anywhere but its tick box) to open its page in place of the list. **←** (or Backspace / Esc) goes
+back to the list; the line next to it says where you are (site › Device Manager › device). A device with no IP ("Has no IP") is given one when you click it. The device's page
 checks it fully, video included:
 
 - **At the top** is the device's name and what it is (camera, switch, computer…), then one sentence in plain words
@@ -106,15 +115,16 @@ checks it fully, video included:
   - grey: still checking or **still finding out what the device is**
 
   Underneath, it says **what to do** about it.
-- **Open web page**, **Log in** and **More** (health checks, change IP, set the clock, restart, copy the IP
-  address). **Fix clock** appears only when the camera's clock is wrong. **Log in** asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
+- **Open web page ▾** (also with HTTPS, in your own browser, or in compatibility mode), **Log in**, **Tools ▾** (check
+  again, ping, trace the path, check a port, open ports, security details) and **More ▾** (change IP, set the clock,
+  restart, copy the IP address, copy all details). **Fix clock** appears only when the camera's clock is wrong. **Log in** asks for the camera's user name and password, the same ones as on its web page. They're used for its details and
   its video, and remembered for next time.
 - **Tabs:**
   - **Overview** has one plain line for each area, each with a mark (✓, !, ✕), a sentence and what to do. **What it
     is** says, for example, "A camera (Dahua). Confirmed: it answers as one over ONVIF." For cameras there are also
-    **Connection**, **Login**, **Video**, **Picture**, **Network use** and **Clock** lines. Below them, **About this
-    device** lists everything known about it: IP, MAC, maker, model, ports, and from the camera itself its firmware,
-    serial number, network settings and video streams. **Copy details** copies it for a ticket.
+    **Connection**, **Login**, **Video**, **Picture**, **Network use**, **Clock** and **Security** lines. Beside them:
+    the last live picture (click it to watch live) and a few key facts (make and model, IP, MAC, firmware, serial,
+    switch port). **All details…** shows everything known about it; **More → Copy all details** copies it for a ticket.
   - **Live view** (cameras only) plays the camera's video right in the app. Use it when the camera's web page asks
     you to install a plugin (Dahua, Hikvision and others ask for an old *webplugin.exe* / ActiveX player). Modern
     browsers, including the one in Camera Finder, can't run those plugins, so installing it won't help. The live
@@ -123,11 +133,10 @@ checks it fully, video included:
   - **Configure** (every device): settings, read from the device and saved back without opening its web page. See
     *Configure a device* below.
   - **Channels** (recorders only): every channel, its camera video and its recording.
-  - **Health**: quick checks (**Check again**, **Ping**, **Trace the path**, **Open ports**, **Check port**,
-    **Compatibility mode**), then the numbers and graphs: video stream and its address, bandwidth graph, video check,
-    live view delay, switch port, network path and the full diagnosis (with events and raw data). The link at the
-    bottom of Overview goes there.
-  - **Logs**: every line Camera Finder logged about this device in this session.
+  - **Health**: the numbers and graphs (video stream and its address, bandwidth graph, video check, live view delay,
+    switch port, network path), the full diagnosis (with events and raw data) and, at the bottom, every line Camera
+    Finder logged about this device. Results of **Tools ▾** checks show at its top. The link at the bottom of Overview
+    goes there.
 
 Click a device to open it; **Open web page** is its first button.
 
@@ -212,7 +221,7 @@ Sidebar → **Network** → **Diagnosis**. **Diagnose the network** checks the c
 overlapping ranges and gateways, each with what to do. There are also the neighbours (ARP), routes, adapters, a report
 to paste in a ticket, and **ping**, **trace** or a **port check** to any address, also ones the scan did not find.
 
-A device's own checks are on its **Health** tab (right-click → **Health checks**, or More → Health checks on its page).
+A device's own checks are under **Tools ▾** on its page, with the results and numbers on its **Health** tab (right-click → **Health checks** goes there).
 
 ## Help and shortcuts
 
@@ -224,7 +233,8 @@ A device's own checks are on its **Health** tab (right-click → **Health checks
 | Ctrl+F | Search the device list |
 | Enter | Open the selected device |
 | Backspace or Esc | Back to the list |
-| Ctrl+A | Select every device shown |
+| Ctrl+A | Tick every device shown |
+| Space | Tick or untick the device |
 | F1 | Tips |
 
 ## The right-click menu

@@ -335,5 +335,7 @@ internal sealed partial class MainForm
         if (page == _discovery)
             sub = _site != null ? $"The devices of {_site.Name}. Scan (F5), filter, pick several with Ctrl-click." : sub;
         _pageSub.Text = sub;
+        // Device Manager needs every pixel for the list: the sidebar already says where you are.
+        _pageHeader.Visible = page != _discovery;
     }
 }

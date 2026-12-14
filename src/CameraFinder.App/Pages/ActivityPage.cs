@@ -26,7 +26,7 @@ internal sealed class ActivityPage : Page
         folder.Click += (_, _) => { try { System.Diagnostics.Process.Start("explorer.exe", AppServices.LogDir); } catch { } };
         log.Dock = DockStyle.Fill;
         _session.Controls.Add(Ui.Card(null, true,
-            Ui.Text("Everything Camera Finder did and found since it started, newest at the bottom. A device's own lines are also on its Logs tab. " +
+            Ui.Text("Everything Camera Finder did and found since it started, newest at the bottom. A device's own lines are also at the bottom of its Health tab. " +
                     "The service report lists the devices, what needs attention and the changes made here.", secondary: true, maxWidth: 1000),
             Ui.Row(report, copy, folder), log));
         _session.Padding = new Padding(0, 10, 0, 0);
