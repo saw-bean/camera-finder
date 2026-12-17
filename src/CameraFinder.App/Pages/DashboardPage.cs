@@ -346,7 +346,7 @@ internal sealed class DashboardPage : Page
         {
             var counts = new int[Categories.Length];
             foreach (var d in devs) counts[CategoryIndex(d.Device)]++;
-            string brands = string.Join(" · ", devs.Where(d => !string.IsNullOrWhiteSpace(d.Maker)).GroupBy(d => d.Maker!.Split(' ')[0])
+            string brands = string.Join(" · ", devs.Where(d => !string.IsNullOrWhiteSpace(d.Maker) && !d.Maker!.StartsWith("(")).GroupBy(d => d.Maker!.Split(' ')[0])
                 .OrderByDescending(g => g.Count()).Take(7).Select(g => $"{g.Key} {g.Count()}"));
             if (counts.SequenceEqual(_counts) && brands == _brands) return;
             _counts = counts;
@@ -519,9 +519,8 @@ internal sealed class DashboardPage : Page
                 using (var b = new SolidBrush(Theme.Dark ? Color.FromArgb(0x22, 0x2D, 0x3B) : Theme.Tile)) g.FillPath(b, path);
                 bool crit = d.Device.ConflictingMacs.Count > 0 || d.Status?.Level == StatusLevel.Problem;
                 int cw = Theme.DrawChip(g, crit ? "Critical" : "Warning", new Point(box.X + 12, box.Y + 12), 22, crit ? Theme.Tone.Crit : Theme.Tone.Warn);
-                string what = d.Device.ConflictingMacs.Count > 0 ? "IP conflict" : d.Status is { } s ? PlainStatus.Short(s) : "Problem";
                 int tx = box.X + 12 + Math.Max(cw, 66) + 10;
-                TextRenderer.DrawText(g, $"{what} · {d.Name}", Theme.BodyStrong, new Rectangle(tx, box.Y + 10, box.Right - tx - 10, 22), Theme.Text,
+                TextRenderer.DrawText(g, d.Name, Theme.BodyStrong, new Rectangle(tx, box.Y + 10, box.Right - tx - 10, 22), Theme.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 string sub = d.Status is { } st ? (st.Advice is { Length: > 0 } a ? $"{st.Headline} {a}" : st.Headline) : "";
                 TextRenderer.DrawText(g, sub, Theme.Small, new Rectangle(tx, box.Y + 32, box.Right - tx - 10, 34), Theme.TextSecondary,
@@ -553,6 +552,9 @@ internal sealed class DashboardPage : Page
             var left = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty };
             Scan.Margin = new Padding(0, 0, 0, 10);
             AddIp.Margin = Padding.Empty;
+            Scan.AutoSize = AddIp.AutoSize = false;
+            Scan.Size = new Size(230, 56);
+            AddIp.Size = new Size(230, 36);
             left.Controls.AddRange(new Control[] { Scan, AddIp });
             _summary.Dock = DockStyle.Fill;
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(20, 0, 0, 0) };
@@ -577,8 +579,20 @@ internal sealed class DashboardPage : Page
             return f;
         }
 
+        /// <summary>The theme paints panels in the page colour; inside this card they take the card's colour.</summary>
+        private static void CardBack(Control c)
+        {
+            foreach (Control child in c.Controls)
+            {
+                if (child is FluentButton or ToggleSwitch) continue;
+                if (child.BackColor != Theme.Card) child.BackColor = Theme.Card;
+                CardBack(child);
+            }
+        }
+
         public void Show(DashboardData d)
         {
+            CardBack(this);
             _summary.Data = d;
             _summary.Invalidate();
             Scan.Text = d.Scanning ? "Scanning…" : "Start scan";
@@ -649,8 +663,8 @@ internal sealed class DashboardPage : Page
             int ssdp = devs.Count(x => (x.Sources & (DiscoverySource.Ssdp | DiscoverySource.WsDiscovery)) != 0);
             var stages = new[]
             {
-                ("1 · ARP sweep", $"{arp} replied"), ("2 · ONVIF discovery", $"{onvif} ONVIF devices"),
-                ("3 · Vendor probes", $"{vendor} answered (SADP, Dahua, Axis…)"), ("4 · UPnP / WS-Discovery", $"{ssdp} announced themselves"),
+                ("1 · ARP sweep", $"{arp} replied"), ("2 · ONVIF", $"{onvif} found"),
+                ("3 · Maker probes", $"{vendor} answered"), ("4 · UPnP / WS-Disc.", $"{ssdp} announced"),
             };
             int gap = 10, tw = (Width - 3 * gap) / 4, ty = 62;
             for (int i = 0; i < 4; i++)
