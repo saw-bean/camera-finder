@@ -187,7 +187,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _wizard = new WizardPage(this, StepsFor);
         _reports = new ReportsPage(this, ReportData);
         _configure = new ConfigurePage(this, () => _panel.Tools, async (old, ip) => await DeviceMovedAsync(old, ip, select: false),
-            async d => { Select(d); await OpenSelectedAsync(); }, d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/"));
+            async d => { ((IShell)this).Select(d); await OpenSelectedAsync(); }, d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/"));
         _sites = new SitesPage(this);
         _networkPage = new NetworkManagerPage(this);
         _browser = new BrowserPage(this);
