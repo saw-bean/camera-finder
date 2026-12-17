@@ -426,12 +426,18 @@ internal sealed class FluentButton : Button
     /// <summary>A small key hint after the text ("F5").</summary>
     public string? Hint { get; set; }
 
+    /// <summary>
+    /// The width the content needs (icon, text, key hint), computed here: Button's own size includes its current size
+    /// (GrowOnly), so adding the icon to it made buttons grow a little on every layout until the text went off-screen.
+    /// </summary>
     public override Size GetPreferredSize(Size proposedSize)
     {
-        var size = base.GetPreferredSize(proposedSize);
-        if (Icon != null && Text.Length > 0) size.Width += 24;
-        if (Hint != null) size.Width += TextRenderer.MeasureText(Hint, Theme.ChipFont).Width + 12;
-        return size;
+        var font = Primary || Danger ? Theme.BodyStrong : Font;
+        int w = Padding.Horizontal + 8 + (Text.Length > 0 ? TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.SingleLine).Width : 0);
+        if (Icon != null) w += Text.Length > 0 ? 24 : 18;
+        if (Hint != null) w += TextRenderer.MeasureText(Hint, Theme.ChipFont, Size.Empty, TextFormatFlags.NoPadding).Width + 18;
+        int h = Math.Max(font.Height + 14, 30);
+        return new Size(Math.Max(w, MinimumSize.Width), Math.Max(h, MinimumSize.Height));
     }
 
     public FluentButton()
@@ -442,7 +448,7 @@ internal sealed class FluentButton : Button
         FlatAppearance.BorderSize = 0;
         Cursor = Cursors.Hand;
         AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowOnly;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(10, 0, 10, 0);
         MinimumSize = new Size(80, 32);
         Margin = new Padding(3, 3, 3, 3);
@@ -688,8 +694,30 @@ internal sealed class FluentListView : ListView
         var color = highlight ? e.Item.ForeColor : Theme.Text;
         if (MutedColumns.Contains(e.ColumnIndex)) color = Theme.TextSecondary;
         if (!e.Item.UseItemStyleForSubItems && e.SubItem.Tag is Color own) color = own; // e.g. the Status column
-        var r = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height);
-        if (e.ColumnIndex == TickColumn) DrawLead(e.Graphics, e.Item, e.Bounds, ref r);
+        var cell = CellBounds(e);
+        if (cell.Width <= 0) return;
+        e.Graphics.SetClip(cell);
+        try { DrawCell(e, cell, color, highlight); }
+        finally { e.Graphics.ResetClip(); }
+    }
+
+    /// <summary>
+    /// The cell's real bounds. When the first column (data index 0) is not shown first, Windows reports the whole
+    /// row's start for it, so its text was drawn under the first visible column (the IP under the status chip).
+    /// </summary>
+    private Rectangle CellBounds(DrawListViewSubItemEventArgs e)
+    {
+        if (e.ColumnIndex != 0 || Columns.Count == 0 || Columns[0].DisplayIndex == 0) return e.Bounds;
+        int x = e.Item!.Bounds.X;
+        foreach (ColumnHeader c in Columns)
+            if (c.DisplayIndex < Columns[0].DisplayIndex) x += c.Width;
+        return new Rectangle(x, e.Bounds.Y, Columns[0].Width, e.Bounds.Height);
+    }
+
+    private void DrawCell(DrawListViewSubItemEventArgs e, Rectangle bounds, Color color, bool highlight)
+    {
+        var r = new Rectangle(bounds.X + 12, bounds.Y, Math.Max(0, bounds.Width - 14), bounds.Height);
+        if (e.ColumnIndex == TickColumn) DrawLead(e.Graphics, e.Item!, bounds, ref r);
         if (e.ColumnIndex == ProgressColumn && DrawProgress != null) { DrawProgress(e.Graphics, e.Item, r); return; }
         if (e.ColumnIndex == ChipColumn && Chip?.Invoke(e.Item) is { } chip)
         {

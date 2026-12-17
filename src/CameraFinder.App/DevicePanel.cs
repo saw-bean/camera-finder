@@ -130,7 +130,14 @@ internal sealed class DevicePanel : Panel
     private readonly TabStrip _tabStrip = new();
     private readonly Dictionary<string, Control> _pages = new();
     private static string _lastTab = TabOverview;
-    private const string TabOverview = "Overview", TabLive = "Live view", TabSettings = "Configure", TabHealth = "Health";
+    private const string TabOverview = "Overview", TabLive = "Live view", TabSettings = "Configure", TabHealth = "Health", TabTools = "Tools";
+    /// <summary>Overview shows only the checks that need attention, unless the technician asks for all.</summary>
+    private bool _allChecks;
+    private readonly LinkLabel _checksToggle = new() { AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+    private readonly Label _allGood = new() { AutoSize = true, Visible = false, Margin = new Padding(0, 4, 0, 8), Text = "✓ Nothing needs attention. Every check that finished passed." };
+    private readonly FlowLayoutPanel _shortcuts = new() { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 14) };
+    private readonly Label _changeNote = new() { AutoSize = true, Tag = "secondary", MaximumSize = new Size(560, 0), Margin = new Padding(0, 6, 0, 0) };
+    private readonly List<FluentButton> _changeButtons = new();
     private readonly TextBox _logs = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Height = 180, MinimumSize = new Size(100, 180) };
     private readonly Label _logTitle = Heading("Log for this device");
     private Control? _overviewAside;
@@ -239,7 +246,8 @@ internal sealed class DevicePanel : Panel
     {
         Dock = DockStyle.Fill;
         _open.Margin = new Padding(0, 3, 0, 3);
-        var buttons = Flow(_open, _openMore, _loginBtn, _fixClock, _toolsBtn, _more);
+        // Header: only the web page (and Fix clock when the clock is off). Everything else is on the Tools tab.
+        var buttons = Flow(_open, _openMore, _fixClock);
         // Open web page ▾: the other ways to open it.
         _openMenu.Items.Add("Open with HTTPS", null, (_, _) => { if (_device != null) OpenWebPageWith?.Invoke(_device, true, false); });
         _openMenu.Items.Add("Open in my own browser", null, (_, _) => { if (_device != null) OpenWebPageWith?.Invoke(_device, false, true); });
@@ -323,7 +331,29 @@ internal sealed class DevicePanel : Panel
         overview.Controls.Add(left, 1, 0);
         overview.Controls.Add(_details, 1, 1);
         _overviewAside = aside;
+        // Overview: shortcuts to the other tabs first, then only what needs attention.
+        void Shortcut(string text, string icon, Action go)
+        {
+            var b = new FluentButton { Text = text, Icon = icon, MinimumSize = new Size(130, 40), Margin = new Padding(0, 0, 8, 8) };
+            b.Click += (_, _) => { if (_device != null) go(); };
+            _shortcuts.Controls.Add(b);
+        }
+        Shortcut("Live view", "play", () => ShowTab(TabLive));
+        Shortcut("Health", "activity", () => ShowTab(TabHealth));
+        Shortcut("Configure", "settings", () => ShowTab(TabSettings));
+        Shortcut("Tools", "bulk", () => ShowTab(TabTools));
+        Shortcut("Web page", "web", () => OpenWebPage?.Invoke(_device!));
+        _checksToggle.LinkClicked += (_, _) => { _allChecks = !_allChecks; RefreshStatus(); };
+        left.Controls.Clear();
+        left.RowStyles.Clear();
+        left.RowCount = 0;
+        foreach (var c in new Control[] { _shortcuts, _allGood, _statusList, _checksToggle, toHealth })
+        {
+            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            left.Controls.Add(c, 0, left.RowCount++);
+        }
         Page(TabOverview, overview);
+        Page(TabTools, BuildToolsTab());
         // Live view: the picture with what arrives written on it, the controls, the frames chart; beside it the stream,
         // the camera and the commissioning checklist.
         _liveBox.Paint += PaintLiveOverlay;
@@ -398,6 +428,7 @@ internal sealed class DevicePanel : Panel
             if (name == TabLive) { StartPreview(); UpdateLiveInfo(); _liveTimer.Start(); } else { StopPreview(); _liveTimer.Stop(); }
             if (name == TabOverview) { UpdateDetails(force: true); UpdateFacts(); ShowThumb(); }
             if (name == TabHealth) RefreshLogs();
+            if (name == TabTools) UpdateToolsTab();
             if (name == TabChannels && _recorder == null && !_recorderChecking) _ = CheckRecorderAsync();
             if (name == TabSettings) _ = _settings.LoadAsync();
         };
@@ -1744,7 +1775,12 @@ internal sealed class DevicePanel : Panel
             Sources = Sources(d),
         });
         _banner.Show(s.Level, s.Headline, s.Advice);
-        _statusList.Items = s.Items;
+        var attention = s.Items.Where(i => i.Level is StatusLevel.Problem or StatusLevel.Attention).ToList();
+        _statusList.Items = _allChecks ? s.Items : attention;
+        _allGood.Visible = !_allChecks && attention.Count == 0 && s.Level != StatusLevel.Checking && s.Items.Count > 0;
+        _checksToggle.Text = _allChecks ? "Show only what needs attention" : $"Show all {s.Items.Count} checks";
+        _checksToggle.Visible = s.Items.Count > attention.Count || _allChecks;
+        UpdateToolsTab();
         ShowHealth(s);
         if (s.Level != StatusLevel.Checking && _result != null) StatusChanged?.Invoke(d, s);
     }
@@ -1808,6 +1844,61 @@ internal sealed class DevicePanel : Panel
     }
 
     private VendorInfo? _vendorInfo;
+
+    /// <summary>
+    /// The Tools tab: what used to be under Tools ▾ and More ▾, as cards with a line on what each does.
+    /// Changes to the camera need it to answer over ONVIF; until then they say why they are greyed out.
+    /// </summary>
+    private Control BuildToolsTab()
+    {
+        FluentButton Btn(string text, Action act, bool change = false)
+        {
+            var b = new FluentButton { Text = text, MinimumSize = new Size(150, 36), Margin = new Padding(0, 0, 10, 8) };
+            b.Click += (_, _) => { if (_device != null) act(); };
+            if (change) _changeButtons.Add(b);
+            return b;
+        }
+        FlowLayoutPanel Row(params Control[] cs) { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0) }; f.Controls.AddRange(cs); return f; }
+        Label Note(string t) => new() { Text = t, AutoSize = true, Tag = "secondary", MaximumSize = new Size(560, 0), Margin = new Padding(0, 2, 0, 0) };
+
+        var check = Ui.Card("Check", false,
+            Note("Runs from this laptop. Results show on the Health tab or in their own window."),
+            Row(Btn("Check again", () => Start()), Btn("Ping…", () => PingRequested?.Invoke(_device!, null)),
+                Btn("Trace the path…", () => TraceRequested?.Invoke(_device!, null)), Btn("Check a port…", AskAndCheckPort),
+                Btn("Open ports", () => { ShowTab(TabHealth); ShowPorts(); }), Btn("Security details", () => { ShowTab(TabHealth); ShowSecurity(); })));
+        var change = Ui.Card("Change the camera", false,
+            Note("These change the camera itself and ask first. Restarting stops recording for about a minute."),
+            Row(Btn("Log in…", () => { AskLogin(LoginPrompt); _user.Focus(); }),
+                Btn("Change IP address…", ChangeAddress, change: true), Btn("Set the clock…", SetClock, change: true),
+                Btn("Restart…", Restart, change: true)),
+            _changeNote);
+        var copy = Ui.Card("Copy", false,
+            Row(Btn("Copy IP address", () => Ui.Copy(_device!.Ip.ToString())),
+                Btn("Copy all details", () => { UpdateDetails(force: true); Ui.Copy(_details.Text); }),
+                Btn("All details…", () => DetailsRequested?.Invoke(_device!))));
+        var stack = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Top, Padding = new Padding(16, 12, 16, 10) };
+        foreach (var card in new Control[] { check, change, copy })
+        {
+            card.Dock = DockStyle.None;
+            card.Margin = new Padding(0, 0, 0, 14);
+            stack.Controls.Add(card);
+        }
+        stack.Resize += (_, _) =>
+        {
+            int w = Math.Max(320, stack.ClientSize.Width - stack.Padding.Horizontal);
+            foreach (Control c in stack.Controls) c.MinimumSize = c.MaximumSize = new Size(w, 0);
+        };
+        return stack;
+    }
+
+    /// <summary>Greys out the camera changes until it answers over ONVIF, and says why.</summary>
+    private void UpdateToolsTab()
+    {
+        bool onvif = _snapshot?.Onvif?.Answered == true;
+        foreach (var b in _changeButtons) b.Enabled = onvif;
+        _changeNote.Text = onvif ? "" : _snapshot == null ? "Wait for the check to finish." : "Needs a camera that answers over ONVIF. Log in first if it asks for a password.";
+        _changeNote.Visible = _changeNote.Text.Length > 0;
+    }
 
     private async Task ReadVendorAsync(Device d, Credentials login, IPAddress? source, CancellationToken ct)
     {
