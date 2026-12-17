@@ -61,6 +61,8 @@ internal sealed class DevicePanel : Panel
     public event Action<Device, IPAddress?>? TraceRequested;
     /// <summary>The plain-language status of the device shown, once checked (for the device list's Status column).</summary>
     public event Action<Device, StatusSummary>? StatusChanged;
+    /// <summary>Configure: the device's settings, on the Configure page.</summary>
+    public event Action<Device>? ConfigureRequested;
     /// <summary>A device's change history (Configure shows it beside the settings).</summary>
     public Func<Device, IReadOnlyList<CameraFinder.Core.Data.DeviceChange>>? HistoryFor { set => _settings.History = value; }
     /// <summary>Configure → Web page → compatibility mode (old camera plugins).</summary>
@@ -223,6 +225,12 @@ internal sealed class DevicePanel : Panel
     private DeviceTools? _tools;
     private CancellationTokenSource? _portCts;
     private SwitchPortReport? _portReport;
+    /// <summary>Errors the switch port counted since its monitoring started (for the lag test).</summary>
+    private long _portErrorsTotal;
+    private readonly FluentButton _lagRun = new() { Text = "Run the 30-second test", Primary = true, MinimumSize = new Size(190, 36), Margin = new Padding(0, 8, 10, 0) };
+    private readonly Label _lagVerdict = new() { AutoSize = true, Font = Theme.BodyStrong, MaximumSize = new Size(760, 0), Margin = new Padding(0, 12, 0, 0) };
+    private readonly Label _lagCauses = new() { AutoSize = true, MaximumSize = new Size(760, 0), Margin = new Padding(0, 6, 0, 0) };
+    private CancellationTokenSource? _lagCts;
     private readonly List<LiveSample> _portHistory = new();
     private Device? _device;
     private CancellationTokenSource? _cts;      // the whole check for the current device
@@ -340,7 +348,7 @@ internal sealed class DevicePanel : Panel
         }
         Shortcut("Live view", "play", () => ShowTab(TabLive));
         Shortcut("Health", "activity", () => ShowTab(TabHealth));
-        Shortcut("Configure", "settings", () => ShowTab(TabSettings));
+        Shortcut("Configure", "settings", () => ConfigureRequested?.Invoke(_device!));
         Shortcut("Tools", "bulk", () => ShowTab(TabTools));
         Shortcut("Web page", "web", () => OpenWebPage?.Invoke(_device!));
         _checksToggle.LinkClicked += (_, _) => { _allChecks = !_allChecks; RefreshStatus(); };
@@ -369,7 +377,7 @@ internal sealed class DevicePanel : Panel
         var recordMenu = new ContextMenuStrip();
         foreach (int sec in new[] { 15, 30, 60, 120 }) { int n = sec; recordMenu.Items.Add($"{n} seconds", null, async (_, _) => await RecordClipAsync(n)); }
         _liveRecord.Click += (_, _) => { if (_recordCts != null) _recordCts.Cancel(); else recordMenu.Show(_liveRecord, new Point(0, _liveRecord.Height)); };
-        var liveLeft = Stack(Padding.Empty, fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveRecord, _liveFocus, _liveDensity, _liveStream), _densityRow, _liveNote, _frameChart);
+        var liveLeft = Stack(Padding.Empty, fillLast: false, _liveBox, Flow(_livePlay, _liveSnap, _liveStream), _liveNote, _frameChart);
         var live = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, Padding = new Padding(16, 8, 16, 10) };
         live.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         live.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 340));
@@ -642,7 +650,7 @@ internal sealed class DevicePanel : Panel
         _measureTitle.Text = $"Live measurements of {(string.IsNullOrWhiteSpace(d.Description) ? d.Ip.ToString() : d.Description + " (" + d.Ip + ")")}";
         bool camera = _isCamera || d.Kind == DeviceKind.Camera;
         _tabStrip.SetVisible(TabLive, camera);
-        _tabStrip.SetVisible(TabSettings, true);
+        _tabStrip.SetVisible(TabSettings, false); // settings live on the Configure page
         _tabStrip.SetVisible(TabChannels, d.Category == DeviceCategory.Recorder);
         if (!_tabStrip.IsShown(_tabStrip.Current ?? TabOverview)) _tabStrip.Select(TabOverview);
         UpdateDetails();
@@ -703,7 +711,7 @@ internal sealed class DevicePanel : Panel
         {
             _tabStrip.Visible = true;
             _tabStrip.SetVisible(TabLive, _device.Kind == DeviceKind.Camera);
-            _tabStrip.SetVisible(TabSettings, true);
+            _tabStrip.SetVisible(TabSettings, false); // settings live on the Configure page
             _tabStrip.SetVisible(TabChannels, _device.Category == DeviceCategory.Recorder);
             _tabStrip.Select(_lastTab);
         }
@@ -811,7 +819,7 @@ internal sealed class DevicePanel : Panel
             bool camera = d.Kind == DeviceKind.Camera || customUrl != null;
             _isCamera = camera;
             _tabStrip.SetVisible(TabLive, camera);
-            _tabStrip.SetVisible(TabSettings, true);
+            _tabStrip.SetVisible(TabSettings, false); // settings live on the Configure page
             _login = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Onvif) : null);
             _videoLogin = loginOverride ?? (camera ? PickLogin(d, tools, LoginService.Video) : null);
             var check = tools.Health();
@@ -927,6 +935,7 @@ internal sealed class DevicePanel : Panel
                 lock (_portHistory)
                 {
                     _portHistory.Add(new LiveSample(s.Time, s.FromDeviceKbps, 0, s.NewErrors > 0, 0));
+                    _portErrorsTotal += Math.Max(0, s.NewErrors);
                     if (_portHistory.Count > 60) _portHistory.RemoveAt(0);
                     hist = _portHistory.ToList();
                 }
@@ -1876,8 +1885,12 @@ internal sealed class DevicePanel : Panel
             Row(Btn("Copy IP address", () => Ui.Copy(_device!.Ip.ToString())),
                 Btn("Copy all details", () => { UpdateDetails(force: true); Ui.Copy(_details.Text); }),
                 Btn("All details…", () => DetailsRequested?.Invoke(_device!))));
+        _lagRun.Click += async (_, _) => { if (_lagCts != null) _lagCts.Cancel(); else if (_device != null) await RunLagTestAsync(); };
+        var lag = Ui.Card("Why is it laggy?", false,
+            Note("Pings the device 5 times a second for 30 seconds while its video is measured and, when the switch answers SNMP, its switch port is watched. Then says what most likely causes lag or dropped pings."),
+            _lagRun, _lagVerdict, _lagCauses);
         var stack = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Top, Padding = new Padding(16, 12, 16, 10) };
-        foreach (var card in new Control[] { check, change, copy })
+        foreach (var card in new Control[] { lag, check, change, copy })
         {
             card.Dock = DockStyle.None;
             card.Margin = new Padding(0, 0, 0, 14);
@@ -1890,6 +1903,80 @@ internal sealed class DevicePanel : Panel
         };
         return stack;
     }
+
+    /// <summary>The lag test: 150 pings over 30 s, the video and the switch port meanwhile, then the likely causes.</summary>
+    private async Task RunLagTestAsync()
+    {
+        if (_device is not { } d || _tools is not { } tools) return;
+        if (tools.DemoLogin != null) { _lagVerdict.Text = "The lag test needs a real network (Demo mode is on)."; _lagCauses.Text = ""; return; }
+        var cts = _lagCts = new CancellationTokenSource();
+        _lagRun.Text = "Stop";
+        _lagCauses.Text = "";
+        var source = tools.SourceFor(d.Ip);
+        var pinger = new IcmpPinger();
+        var replies = new List<double>();
+        int sent = 0, lost = 0;
+        long errorsBefore = _portErrorsTotal;
+        var started = DateTime.Now;
+        try
+        {
+            while (DateTime.Now - started < TimeSpan.FromSeconds(30) && !cts.IsCancellationRequested && ReferenceEquals(d, _device))
+            {
+                var tick = Task.Delay(200, cts.Token);
+                PingResult r;
+                try { r = await pinger.PingAsync(d.Ip, source, TimeSpan.FromSeconds(1), cts.Token); }
+                catch (OperationCanceledException) { break; }
+                sent++;
+                if (r.Success) replies.Add(r.RoundTripMs); else lost++;
+                _lagVerdict.Text = $"Testing… {(int)(DateTime.Now - started).TotalSeconds} of 30 s · {sent} pings, {lost} lost";
+                try { await tick; } catch (OperationCanceledException) { break; }
+            }
+        }
+        finally
+        {
+            _lagCts = null;
+            _lagRun.Text = "Run the 30-second test";
+        }
+        if (!ReferenceEquals(d, _device) || sent < 10) { _lagVerdict.Text = "Stopped before there was enough to go on."; return; }
+        var profile = LiveInfoView.ProfileFor(_snapshot?.Onvif, Math.Max(0, _streams.SelectedIndex));
+        var live = _live is { Seconds: > 5 } l ? l : null;
+        var port = _portReport;
+        var input = new LagInput
+        {
+            PingsSent = sent,
+            PingsLost = lost,
+            AvgMs = replies.Count > 0 ? replies.Average() : 0,
+            MaxMs = replies.Count > 0 ? replies.Max() : 0,
+            JitterMs = LagCheck.Jitter(replies),
+            LaptopWired = LaptopWired?.Invoke() ?? true,
+            Fps = live?.Fps,
+            SetFps = profile?.FrameRate,
+            StreamLossPercent = live?.LossPercent,
+            Kbps = live?.CurrentKbps,
+            SetKbps = profile?.BitrateKbps,
+            KeyframeSeconds = live?.KeyframeInterval ?? profile?.KeyframeSeconds,
+            PortSpeedMbps = port?.SpeedMbps,
+            PortDuplex = port?.Duplex,
+            PortUp = port?.Up,
+            PortNewErrors = port != null ? _portErrorsTotal - errorsBefore : null,
+        };
+        var causes = LagCheck.Explain(input);
+        _lagVerdict.Text = LagCheck.Verdict(causes);
+        var measured = new List<string>
+        {
+            $"Pings: {sent} sent, {lost} lost, average {input.AvgMs:0} ms, worst {input.MaxMs:0} ms, jitter {input.JitterMs:0.#} ms",
+            live != null ? $"Video: {live.Fps:0.#} fps{(profile?.FrameRate is { } f ? $" of {f:0.#} set" : "")}, {live.CurrentKbps / 1000:0.#} Mbit/s, {live.LossPercent:0.#}% lost"
+                         : "Video: not measured (the stream is not known yet; log in so the camera tells it)",
+            port != null ? $"Switch port: {port.SpeedMbps} Mbit/s {port.Duplex}, {input.PortNewErrors} errors during the test"
+                         : "Switch port: not checked (needs the switch to answer SNMP; set the community in Settings)",
+        };
+        _lagCauses.Text = string.Join("\n", causes.Select(c => $"•  {c.Title}: {c.Evidence} {c.Advice}")) + (causes.Count > 0 ? "\n\n" : "") +
+                          "Measured: " + string.Join(" · ", measured);
+        tools.Log($"{d.Ip}: lag test: {_lagVerdict.Text}");
+    }
+
+    /// <summary>Whether the laptop is plugged in (false: on Wi-Fi), for the lag test.</summary>
+    public Func<bool>? LaptopWired { get; set; }
 
     /// <summary>Greys out the camera changes until it answers over ONVIF, and says why.</summary>
     private void UpdateToolsTab()

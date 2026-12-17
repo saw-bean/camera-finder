@@ -69,7 +69,13 @@ internal sealed class TopBar : Panel
     }
 
     public void SetSite(string name, string? detail) { _site.SiteName = name; _site.Detail = detail; _site.Fit(); }
-    public void SetAdapter(string text, bool up) { _adapter.Text = text; _adapter.DotTone = up ? Theme.Tone.Ok : Theme.Tone.Unk; _adapter.Fit(); }
+    /// <param name="wifi">On Wi-Fi: an amber dot, since measurements then include the Wi-Fi's own delays.</param>
+    public void SetAdapter(string text, bool up, bool wifi = false)
+    {
+        _adapter.Text = wifi ? text + " · Wi-Fi: plug in for true numbers" : text;
+        _adapter.DotTone = !up ? Theme.Tone.Unk : wifi ? Theme.Tone.Warn : Theme.Tone.Ok;
+        _adapter.Fit();
+    }
     public void SetAddress(string? text) { _ip.Text = text ?? ""; _ip.Visible = !string.IsNullOrEmpty(text); _ip.Fit(); }
     public void SetSafeMode(bool on) { _safe.Text = "Safe Mode · Read-only"; _safe.Visible = on; _safe.Fit(); }
     public void SetDemo(bool on) { _demo.Visible = on; _demo.Fit(); }

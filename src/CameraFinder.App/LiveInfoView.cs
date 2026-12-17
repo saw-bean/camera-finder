@@ -37,7 +37,7 @@ internal sealed class LiveInfoView : FlowLayoutPanel
         Controls.Add(_warning);
         Controls.Add(Card("Stream information", _stream));
         Controls.Add(Card("Camera", _camera));
-        Controls.Add(Card("Commissioning checklist", _checklist, new Label { Text = "Kept while Camera Finder is open.", AutoSize = true, Tag = "secondary", Font = Theme.Small }));
+
         Resize += (_, _) => { foreach (Control c in Controls) c.Width = ClientSize.Width - 4; };
     }
 

@@ -92,8 +92,7 @@ internal sealed class DashboardPage : Page
         var tiles = Row(6, _tiles);
         string[] targets = { "Devices", "Cameras", "Recorders", "Problems", "Security", "Unknown" };
         for (int i = 0; i < _tiles.Length; i++) { string t = targets[i]; _tiles[i].Click += (_, _) => Navigate?.Invoke(t); }
-        var cards = Row(3, _discovery, _health, _problems);
-        cards.Height = 360;
+
         _health.LinkClicked += () => Navigate?.Invoke("Network");
         _problems.LinkClicked += () => Navigate?.Invoke("Problems");
         _problems.DeviceClicked += d => DeviceClicked?.Invoke(d);
@@ -123,7 +122,10 @@ internal sealed class DashboardPage : Page
         recentCard.Controls.Add(_recent, 0, 1);
 
         _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var c in new Control[] { _scan, tiles, cards, recentCard })
+        // Kept to what matters on site: the scan, six numbers, and the problems. The device list has the rest.
+        var problemsRow = Row(1, _problems);
+        problemsRow.Height = 330;
+        foreach (var c in new Control[] { _scan, tiles, problemsRow })
         {
             c.Dock = DockStyle.Fill;
             c.Margin = new Padding(0, 0, 0, 16);

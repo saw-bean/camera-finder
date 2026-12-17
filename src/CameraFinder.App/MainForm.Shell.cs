@@ -128,7 +128,7 @@ internal sealed partial class MainForm
     {
         bool demo = _demo.Checked && DemoAvailable;
         var adapter = _adapters.SelectedItem as Adapter;
-        _topBar.SetAdapter(demo ? "Demo site" : adapter?.Name ?? "No adapter", demo || adapter != null);
+        _topBar.SetAdapter(demo ? "Demo site" : adapter?.Name ?? "No adapter", demo || adapter != null, wifi: !demo && adapter is { IsWired: false });
         (System.Net.IPAddress Address, int Prefix)? ip = null;
         if (!demo && adapter != null)
             foreach (var entry in adapter.Addresses)

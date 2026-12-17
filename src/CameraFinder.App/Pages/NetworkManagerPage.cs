@@ -25,8 +25,7 @@ internal sealed class NetworkManagerPage : Page
     private readonly FluentButton _remove = Ui.Btn("Remove selected");
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 4000 };
 
-    private const string TabConnection = "Connection", TabDiagnosis = "Diagnosis", TabMap = "Map";
-    private readonly NetworkMap _map = new() { Dock = DockStyle.Top };
+    private const string TabConnection = "Connection", TabDiagnosis = "Diagnosis", TabMap = "Bandwidth";
     private readonly TabStrip _tabs = new() { Dock = DockStyle.Top };
     private readonly NetworkDiagnosisView _diagnosis;
 
@@ -65,16 +64,7 @@ internal sealed class NetworkManagerPage : Page
         connection.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         connection.Controls.Add(adaptersCard);
         _diagnosis = new NetworkDiagnosisView(shell) { Visible = false };
-        var mapNote = Ui.Text("Drawn from the scan: this laptop, the gateway and network equipment that answered, and the devices by address range. " +
-            "Click a range to list its devices. Which switch port a device uses shows on its page when the switch answers SNMP.", secondary: true, maxWidth: 1000);
-        var mapCard = Ui.Card("Network map", false, mapNote, _map);
-        var mapPage = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(0, 10, 0, 0), Visible = false };
-        mapPage.Controls.Add(mapCard);
-        _map.Picked += tag =>
-        {
-            if (tag is Subnet range) _shell.FilterDevices(range.Prefix >= 24 ? string.Join(".", range.NetworkAddress.ToString().Split('.').Take(3)) + "." : "169.254.");
-            else if (tag is Device d) _shell.Select(d);
-        };
+        var mapPage = new BandwidthView(shell) { Visible = false };
         Controls.Add(mapPage);
         Controls.Add(connection);
         Controls.Add(_diagnosis);
@@ -87,7 +77,7 @@ internal sealed class NetworkManagerPage : Page
             connection.Visible = name == TabConnection;
             _diagnosis.Visible = name == TabDiagnosis;
             mapPage.Visible = name == TabMap;
-            if (name == TabMap) _map.Show(_shell.ChosenAdapter, _shell.ScannedDevices);
+            if (name == TabMap) mapPage.Reload();
             if (name == TabDiagnosis) _diagnosis.Shown();
         };
         _tabs.Select(TabConnection);
