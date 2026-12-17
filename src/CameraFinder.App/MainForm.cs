@@ -155,6 +155,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
     private readonly BulkPage _bulk;
     private readonly WizardPage _wizard;
     private readonly ReportsPage _reports;
+    private readonly ConfigurePage _configure;
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Padding = new Padding(28, 0, 28, 20) };
     private readonly DiscoveryHostPage _discovery = new();
     private readonly SitesPage _sites;
@@ -185,6 +186,8 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _bulk = new BulkPage(this, this);
         _wizard = new WizardPage(this, StepsFor);
         _reports = new ReportsPage(this, ReportData);
+        _configure = new ConfigurePage(this, () => _panel.Tools, async (old, ip) => await DeviceMovedAsync(old, ip, select: false),
+            async d => { Select(d); await OpenSelectedAsync(); }, d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/"));
         _sites = new SitesPage(this);
         _networkPage = new NetworkManagerPage(this);
         _browser = new BrowserPage(this);
@@ -462,7 +465,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _progress.Visible = false;
 
         // Sidebar: Discover (what is on the network), Act (work on devices), Records (sites, the log, settings).
-        foreach (var p in new Page[] { _dashboard, _discovery, _networkPage, _security, _bulk, _wizard, _browser, _reports, _sites, _activity, _settings })
+        foreach (var p in new Page[] { _dashboard, _discovery, _networkPage, _configure, _security, _bulk, _wizard, _browser, _reports, _sites, _activity, _settings })
         {
             p.Visible = false;
             _host.Controls.Add(p);
@@ -474,10 +477,13 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _nav.Add("recorders", "Recorders", "recorders", "Discover", _discovery);
         _nav.Add("network", "Network", "network", "Discover", _networkPage);
         _nav.Add("problems", "Problems", "problems", "Discover", _discovery);
-        _nav.Add("security", "Security Audit", "security", "Act", _security);
-        _nav.Add("bulk", "Bulk Operations", "bulk", "Act", _bulk);
-        _nav.Add("wizard", "Installation Wizard", "wizard", "Act", _wizard);
-        _nav.Add("web", "Web pages", "web", "Act", _browser);
+        // Work: a camera's settings. Security audit, bulk operations, the install wizard and web pages are reached
+        // from elsewhere (the report, the device list's selection, the device page) and stay out of the sidebar.
+        _nav.Add("configure", "Configure", "settings", "Work", _configure);
+        _nav.AddHidden("security", _security);
+        _nav.AddHidden("bulk", _bulk);
+        _nav.AddHidden("wizard", _wizard);
+        _nav.AddHidden("web", _browser);
         _nav.Add("reports", "Service Reports", "reports", "Records", _reports);
         _nav.Add("sites", "Customer Sites", "sites", "Records", _sites);
         _nav.AddHidden("activity", _activity);
@@ -888,6 +894,9 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
         _panel.TraceRequested += async (_, _) => await TraceSelectedAsync();
         _panel.AddressChanged += async (old, ip) => await DeviceMovedAsync(old, ip, select: true);
         _panel.StatusChanged += ReportStatus;
+        _panel.ConfigureRequested += d => { _nav.Select("configure"); _configure.Show(d); };
+        _panel.LaptopWired = () => (_demo.Checked && DemoAvailable) || (ChosenAdapter?.IsWired ?? true);
+        _configure.History = d => _svc.Store.Changes(d.Mac, d.Ip.ToString());
         _panel.HistoryFor = d => _svc.Store.Changes(d.Mac, d.Ip.ToString());
         _panel.CompatibilityRequested += d => ((IShell)this).OpenCompatibility(d.WebUrl ?? $"http://{d.Ip}/");
         _sweeper = new StatusSweeper(() => _panel.Tools, ReportStatus);
@@ -2155,7 +2164,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
 
             // Every page of the sidebar.
             int n = 10;
-            foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings, _security, _bulk, _wizard, _reports })
+            foreach (var page in new Page[] { _sites, _networkPage, _browser, _activity, _settings, _configure, _reports })
             {
                 ShowPage(page);
                 await Task.Delay(page == _browser || page == _reports ? 3000 : 1200);
@@ -2167,7 +2176,7 @@ internal sealed partial class MainForm : Form, IShell, IBulkHost
             Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-diagnosis.png"));
             _networkPage.ShowMap();
             await Task.Delay(1200);
-            Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-map.png"));
+            Snap(this, Path.Combine(folder, $"{theme}-{n++}-network-bandwidth.png"));
             ShowPage(_discovery);
 
             WindowState = FormWindowState.Normal;

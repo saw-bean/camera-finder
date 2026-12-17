@@ -227,3 +227,32 @@ static partial class Tests
                     && !CameraFinder.Core.Health.VendorApi.IsDahua("Axis"), "makers");
     }
 }
+
+static partial class Tests
+{
+    public static void TestLagCheck()
+    {
+        var cable = CameraFinder.Core.Health.LagCheck.Explain(new CameraFinder.Core.Health.LagInput
+        {
+            PingsSent = 150, PingsLost = 9, AvgMs = 3, MaxMs = 40, JitterMs = 4, PortNewErrors = 212, PortSpeedMbps = 100, PortDuplex = "full",
+            Fps = 9, SetFps = 15, StreamLossPercent = 4, Kbps = 4000, SetKbps = 4096,
+        });
+        Assert.True(cable[0].Title == "Damaged cable or connector" && cable.Any(c => c.Title.StartsWith("Pings are lost")) && cable.Any(c => c.Title == "Fewer frames than set"), string.Join(" | ", cable.Select(c => c.Title)));
+        Assert.True(CameraFinder.Core.Health.LagCheck.Verdict(cable).StartsWith("Most likely: damaged cable"), CameraFinder.Core.Health.LagCheck.Verdict(cable));
+
+        var wifi = CameraFinder.Core.Health.LagCheck.Explain(new CameraFinder.Core.Health.LagInput { PingsSent = 150, PingsLost = 3, AvgMs = 30, MaxMs = 400, JitterMs = 45, LaptopWired = false });
+        Assert.True(wifi.All(c => !c.Serious) && wifi.Any(c => c.Advice.Contains("Wi-Fi")), string.Join(" | ", wifi.Select(c => c.Title + ":" + c.Serious)));
+
+        var slowCamera = CameraFinder.Core.Health.LagCheck.Explain(new CameraFinder.Core.Health.LagInput { PingsSent = 150, AvgMs = 1, MaxMs = 3, JitterMs = 0.5, Fps = 6, SetFps = 25, KeyframeSeconds = 8 });
+        Assert.True(slowCamera[0].Title == "Fewer frames than set" && slowCamera[0].Advice.Contains("cannot keep up"), slowCamera[0].Advice);
+        Assert.True(CameraFinder.Core.Health.LagCheck.Explain(new CameraFinder.Core.Health.LagInput { PingsSent = 150, AvgMs = 1, MaxMs = 2, JitterMs = 0.3, Fps = 15, SetFps = 15 }).Count == 0, "all fine");
+        Assert.True(Math.Abs(CameraFinder.Core.Health.LagCheck.Jitter(new double[] { 1, 3, 1, 3 }) - 2) < 0.01, "jitter");
+
+        var cams = Enumerable.Range(1, 20).Select(i => new CameraFinder.Core.Health.BandwidthCamera($"Cam {i}", $"10.0.5.{i}", 2688, 1520, 20, "H.264", 6144, null, i == 1 ? 10 : 2)).ToList();
+        cams.Add(new CameraFinder.Core.Health.BandwidthCamera("Old", "10.0.5.99", null, null, null, null, null, null, null));
+        var plan = CameraFinder.Core.Health.LagCheck.Plan(cams, laptopWired: false);
+        Assert.True(Math.Abs(plan.TotalKbps - 20 * 6144) < 1 && plan.Unknown == 1, $"{plan.TotalKbps}");
+        Assert.True(plan.Notes.Any(n => n.Contains("100 Mbit/s link")) && plan.Notes.Any(n => n.StartsWith("Cam 1:")) && plan.Notes.Any(n => n.Contains("Wi-Fi")) && plan.Notes.Any(n => n.Contains("did not say")),
+            string.Join(" | ", plan.Notes));
+    }
+}
